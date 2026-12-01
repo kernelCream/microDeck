@@ -1,0 +1,13 @@
+# Pokemon Crystal (international 1.0 and 1.1), from the pokecrystal disassembly's symbols.
+# Name it after your ROM, e.g. "Pokemon - Crystal Version (USA, Europe) (Rev 1).watch", in /gbduo/guides.
+# The maps for the MAPS page: tools/crystal/mkmaps.py draws them from the ROM.
+# These live in WRAM bank 1, which the game keeps selected while you walk around; in a battle
+# or a menu a value can show something else for a moment.
+Money   = u24be D84E
+Johto   = bits  D857
+Kanto   = bits  D858
+Party   = u8    DCD7
+X       = u8    DCB8
+Y       = u8    DCB7
+map     = DCB5 DCB6
+pos     = DCB8 DCB7 16

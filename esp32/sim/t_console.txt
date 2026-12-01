@@ -1,0 +1,45 @@
+wait 1800
+key c
+wait 600
+type for i in range(3):
+key ENTER
+wait 200
+type print('pwn', i * 2)
+key ENTER
+wait 200
+shot 30_block
+key ENTER
+wait 500
+shot 31_block_ran
+type x = 0x41
+key ENTER
+type chr(x) + 'BC'
+key ENTER
+wait 200
+type pirnt('oops')
+key ENTER
+wait 500
+shot 32_error
+type 10 / 0
+key ENTER
+wait 300
+type 'hello'.up
+key TAB
+wait 300
+shot 33_tab
+key ENTER
+type 'ab'.s
+key TAB
+wait 300
+shot 34_tab_multi
+key C-u
+type help()
+key ENTER
+wait 400
+shot 35_help
+key OPT
+wait 2500
+shot 36_opt_help
+key ESC ESC
+wait 400
+shot 37_back

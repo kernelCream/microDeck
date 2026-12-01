@@ -1,0 +1,14 @@
+# TinyDeck Home on the CYD (4 MB): Home is the factory app; "sd" takes the CYD side of whichever app is
+# wanted (sent over the link): SD-card apps, and since 2026-11-29 Flight, Groove and SnakeByte's mirror
+# too (their CYD halves live on the card in /tinydeck/cyd/).
+# 2026-11-24: Rally and Code moved to the SD card; the 768 KB "sd" slot took their room.
+# 2026-11-27: dark116 became an SD app (its slot unused from then on).
+# 2026-11-29: the flight / groove / dark116 / mirror slots made way for "gbcart": GBDuo 2's cartridges
+#             (with the spare end of "sd" right before it: 2 MB, enough for Pokemon Crystal). "sd" is
+#             the only OTA slot now, so it is ota_0.
+# Name,    Type, SubType, Offset,    Size
+nvs,       data, nvs,     0x9000,    0x5000
+otadata,   data, ota,     0xe000,    0x2000
+factory,   app,  factory, 0x10000,   0x1A0000
+sd,        app,  ota_0,   0x1B0000,  0xC0000
+gbcart,    data, 0x41,    0x270000,  0x190000

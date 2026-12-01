@@ -1,0 +1,33 @@
+tp 72 12 0
+12 r
+1 r!j
+24 rj
+pos
+6 r
+1 r!j
+10 rj
+1 rj!p
+16 rj
+pos
+6 r
+1 r!j
+10 rj
+1 rj!p
+16 rj
+pos
+8 r
+1 r!j
+10 rj
+1 rj!p
+16 rj
+pos
+8 r
+1 r!j
+10 rj
+1 rj!p
+16 rj
+pos
+6 r
+1 r!j
+20 rj
+pos

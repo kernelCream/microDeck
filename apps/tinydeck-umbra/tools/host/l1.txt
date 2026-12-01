@@ -1,0 +1,65 @@
+# level 1, all the way
+55 r
+pos
+13 !s
+13 !s
+13 !s
+13 !s
+13 !s
+13 !s
+13 !s
+13 !s
+pos
+shot
+8 r
+30 r!j
+pos
+100 r
+pos
+# at the wall
+60 r
+pos
+shot
+5 !p
+pos
+13 !s
+13 !s
+13 !s
+40 r
+pos
+shot
+140 r
+pos
+13 !s
+13 !s
+13 !s
+13 !s
+40 r
+pos
+shot
+5 !p
+pos
+200 r
+pos
+shot
+# push the crate to the rock
+120 r
+pos
+shot
+# hop onto the crate
+3 l
+12 r!j
+20
+pos
+5 !p
+pos
+shot
+14 r!j
+30 r
+pos
+shot
+5 !p
+pos
+120 r
+pos
+shot

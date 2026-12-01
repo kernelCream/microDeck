@@ -1,0 +1,37 @@
+// Made by tools/levels.py from tools/levels.txt: do not edit.
+#pragma once
+
+static const uint8_t LV0_RLE[] = {119,0,1,2,145,0,1,2,145,0,1,2,64,0,1,2,45,0,1,3,34,0,1,2,64,0,1,2,45,0,1,3,34,0,1,2,64,0,1,2,45,0,1,3,34,0,1,2,64,0,1,2,45,0,1,3,34,0,1,2,64,0,1,2,45,0,1,3,34,0,1,2,64,0,1,2,45,0,1,3,34,0,3,1,42,0,4,1,16,0,1,2,45,0,1,3,34,0,3,1,62,0,1,2,45,0,1,3,34,0,3,1,62,0,1,2,45,0,1,3,34,0,3,1,3,0,4,10,17,0,13,1,4,0,40,1,14,3,88,1,4,8,40,1,14,0,132,1,14,0,132,1,14,8,75,1};
+static const EntDef LV0_ENTS[] = {{E_NONE,1,11,255},{E_SOUL,66,7,0},{E_SOUL,19,8,0},{E_SOUL,124,9,0},{E_WISP,76,10,0},{E_BEETLE,22,11,0},{E_BEETLE,26,11,0},{E_WISP,44,11,0},{E_CHECK,48,11,0},{E_WISP,64,11,0},{E_CHECK,90,11,0},{E_CRATE,108,11,0},{E_EXIT,137,11,0}};
+static const HintDef LV0_HINTS[] = {{1,1},{9,2},{33,3},{46,4},{54,5},{80,6},{104,7},{123,8}};
+static const char *const LV0_HTXT[] = {"","A D  run      L / SPACE  jump","K  shoot - beetles take two hits","J  PHASE into the Shadow world - look at the small screen","Wisps only hunt in the Shadow. Shoot them there","This bridge exists only in the Shadow","Crystal blocks only the Shadow. Phase back to the Light","Crates cast solid shadows: push one to the rock, stand on it, then phase","Thorns grow only in the Shadow",""};
+static const uint8_t LV0_LINKS[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+static const uint8_t LV1_RLE[] = {122,0,1,2,151,0,1,2,151,0,1,2,151,0,1,2,151,0,1,2,151,0,1,2,151,0,1,2,80,0,24,2,47,0,1,2,80,0,1,2,22,13,1,2,4,0,3,1,40,0,1,2,80,0,1,2,22,13,1,2,47,0,1,2,80,0,1,2,22,13,1,2,47,0,1,2,42,0,3,1,35,0,1,2,22,13,1,2,47,0,30,1,14,0,1,11,36,0,1,2,22,13,1,12,47,0,30,1,14,0,1,11,1,3,35,0,1,2,16,13,1,0,5,13,1,12,47,0,30,1,14,0,1,11,1,3,35,0,1,2,22,13,1,12,19,0,4,1,24,7,30,1,14,0,1,11,1,3,35,0,1,2,19,13,1,0,2,13,1,12,19,0,4,1,24,7,66,1,15,7,47,1,24,7,66,1,15,7,47,1,24,7,66,1,15,7,47,1,24,14,182,1};
+static const EntDef LV1_ENTS[] = {{E_NONE,1,15,255},{E_SPITTER,80,7,0},{E_EXIT,143,10,0},{E_SOUL,114,11,0},{E_SOUL,45,13,0},{E_CRATE,106,14,0},{E_CRATE,31,15,0},{E_EMITTER,33,15,0},{E_LEVER_S,71,15,0},{E_CHECK,85,15,0}};
+static const HintDef LV1_HINTS[] = {{6,3},{32,2},{33,1},{68,4},{86,6},{96,5}};
+static const char *const LV1_HTXT[] = {"","Light beams burn anything in the Shadow - you too","Push the crate into the beam to cast a shadow over it","Shoot cracked walls to break them","A lever in the Shadow opens a gate in both worlds. W pulls it, or shoot it","Crates float. In the Shadow they are stepping stones","Spitters lob seeds. Keep moving","","",""};
+static const uint8_t LV1_LINKS[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+static const uint8_t LV2_RLE[] = {255,1,201,1,29,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,1,1,2,38,0,1,1,52,0,1,1,9,0,1,2,48,0,1,10,1,2,38,0,1,1,32,0,1,1,19,0,1,1,9,0,1,2,48,0,1,10,1,2,33,0,3,1,2,0,1,1,47,0,1,6,4,0,1,12,9,0,1,2,31,0,1,1,16,0,1,10,1,2,38,0,1,12,52,0,1,12,9,0,1,2,48,0,1,10,1,2,38,0,1,12,52,0,1,12,9,0,1,2,48,0,1,10,1,2,38,0,1,12,23,0,40,1,19,3,133,1,19,0,133,1,19,0,133,1,19,8,93,1};
+static const EntDef LV2_ENTS[] = {{E_NONE,2,15,255},{E_EMITTER,10,3,1},{E_EMITTER,72,3,1},{E_SOUL,15,7,0},{E_SOUL,53,9,0},{E_WISP,80,9,0},{E_SOUL,95,9,0},{E_SPITTER,124,11,0},{E_MIRROR,10,12,0},{E_RECEIVER,24,12,0},{E_HOLLOW,49,12,0},{E_MIRROR,72,13,0},{E_TOTEM,36,15,0},{E_CHECK,62,15,0},{E_LURKER,93,15,0},{E_CRATE,102,15,0},{E_BEETLE,110,15,0},{E_PLATE,118,15,0},{E_HEART,136,15,0},{E_EXIT,142,15,0}};
+static const HintDef LV2_HINTS[] = {{5,1},{17,2},{33,3},{76,4},{100,5}};
+static const char *const LV2_HTXT[] = {"","Shoot a mirror to turn it - or tap it on the big screen","A sun crystal holds its gate open while light falls on it","Hollows cannot be hurt. Break the totem that binds them","Light sets thorns on fire - and fire spreads","A plate holds its gate open while something heavy sits on it","","","",""};
+static const uint8_t LV2_LINKS[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+static const uint8_t LV3_RLE[] = {255,0,255,0,139,0,1,1,167,0,1,1,167,0,1,1,167,0,1,1,167,0,1,1,36,0,13,13,118,0,1,1,167,0,1,1,167,0,1,1,114,0,3,2,50,0,1,1,107,0,3,3,11,0,3,3,43,0,1,1,31,0,1,1,22,0,1,1,39,0,3,1,3,0,3,2,24,0,2,2,2,0,5,1,31,0,1,12,31,0,1,1,22,0,1,1,39,0,3,1,34,0,5,1,31,0,1,12,31,0,1,1,22,0,1,1,8,0,6,9,1,0,7,9,1,0,7,9,1,0,4,9,4,0,3,1,34,0,5,1,31,0,1,12,22,0,75,1,34,0,134,1,34,0,134,1,34,0,134,1,34,0,59,1};
+static const EntDef LV3_ENTS[] = {{E_NONE,2,15,255},{E_SOUL,93,7,0},{E_SOUL,129,8,0},{E_HEART,86,9,0},{E_WISP,100,9,0},{E_SOUL,51,10,0},{E_SOUL,153,10,0},{E_CHECK,110,12,0},{E_WARDEN,20,15,0},{E_CHECK,37,15,0},{E_LURKER,47,15,0},{E_LURKER,55,15,0},{E_LURKER,63,15,0},{E_HEART,70,15,0},{E_WARDEN,124,15,0},{E_WARDEN,134,15,0},{E_LEVER_L,140,15,0},{E_EXIT,158,15,0}};
+static const HintDef LV3_HINTS[] = {{4,1},{39,2},{73,3},{116,4}};
+static const char *const LV3_HTXT[] = {"","Iron Wardens shrug off shots. Their hearts beat in the Shadow","Lurkers hide in Shadow puddles. Shoot them when they rise","Jump, then phase in mid-air to land on the other world","Tap a lever on the big screen to pull it from either world","","","","",""};
+static const uint8_t LV3_LINKS[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+static const uint8_t LV4_RLE[] = {255,0,255,0,194,0,1,1,68,0,1,1,90,0,1,1,68,0,1,1,90,0,1,1,68,0,1,1,90,0,1,1,68,0,1,1,90,0,1,1,68,0,1,1,86,0,1,6,3,0,1,1,68,0,1,1,76,0,1,2,13,0,1,1,68,0,1,1,76,0,1,2,13,0,1,1,68,0,1,1,76,0,1,2,13,0,1,1,63,0,4,1,1,0,1,1,76,0,1,2,13,0,1,1,19,0,3,3,46,0,1,1,76,0,1,2,13,0,1,1,13,0,3,2,52,0,1,1,36,0,4,1,36,0,1,2,13,0,1,12,25,0,3,2,33,0,2,6,5,0,1,12,76,0,1,2,13,0,1,12,7,0,3,3,58,0,1,12,76,0,1,2,13,0,1,12,68,0,1,12,26,0,69,1,28,0,132,1,28,0,132,1,28,0,132,1,28,0,63,1};
+static const EntDef LV4_ENTS[] = {{E_NONE,2,17,255},{E_MIRROR,46,8,0},{E_RECEIVER,60,8,0},{E_SOUL,85,9,0},{E_WISP,79,10,0},{E_WISP,91,11,0},{E_LEVER_S,129,11,0},{E_SOUL,42,12,0},{E_SOUL,115,12,0},{E_HOLLOW,20,13,0},{E_SPITTER,11,14,0},{E_BEETLE,18,17,0},{E_BEETLE,24,17,0},{E_TOTEM,27,17,0},{E_CHECK,31,17,0},{E_EMITTER,33,17,0},{E_CRATE,38,17,0},{E_MIRROR,46,17,1},{E_LURKER,55,17,0},{E_CHECK,98,17,0},{E_WARDEN,110,17,0},{E_LURKER,118,17,0},{E_LURKER,124,17,0},{E_HEART,142,17,0},{E_EXIT,148,17,0}};
+static const HintDef LV4_HINTS[] = {{4,1},{35,2},{103,3},{140,4}};
+static const char *const LV4_HTXT[] = {"","Everything you have learned. The Light and the Shadow are one","Two mirrors carry the light over the wall","The last gate answers a lever in the Shadow","Step into the eclipse","","","","",""};
+static const uint8_t LV4_LINKS[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+
+static const LevelDef LEVELS[] = {
+    {"First Light", "dawn over two worlds", 0, 146, 16, LV0_RLE, 156, LV0_ENTS, 13, LV0_HINTS, 8, LV0_HTXT, LV0_LINKS, 16, 100},
+    {"The Sunken Mill", "where the river forgets the sun", 1, 152, 20, LV1_RLE, 202, LV1_ENTS, 10, LV1_HINTS, 6, LV1_HTXT, LV1_LINKS, 16, 150},
+    {"Hall of Mirrors", "where light learns to bend", 2, 152, 20, LV2_RLE, 274, LV2_ENTS, 20, LV2_HINTS, 5, LV2_HTXT, LV2_LINKS, 16, 160},
+    {"The Iron Keep", "iron above, hearts below", 3, 168, 20, LV3_RLE, 164, LV3_ENTS, 18, LV3_HINTS, 4, LV3_HTXT, LV3_LINKS, 16, 180},
+    {"Eclipse", "when both worlds hold their breath", 4, 160, 22, LV4_RLE, 200, LV4_ENTS, 25, LV4_HINTS, 4, LV4_HTXT, LV4_LINKS, 16, 240},
+};
+#define NLEVELS 5

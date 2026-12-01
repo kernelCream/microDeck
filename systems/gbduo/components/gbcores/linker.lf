@@ -1,0 +1,8 @@
+# The interpreters, their callbacks and the sound chip run from IRAM, their tables from DRAM:
+# no instruction-cache refills from flash on the emulator's hot path.
+[mapping:gbcores]
+archive: libgbcores.a
+entries:
+    gb_dmg (noflash)
+    gb_cgb (noflash)
+    minigb_apu (noflash)

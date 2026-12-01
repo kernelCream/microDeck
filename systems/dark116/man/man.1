@@ -1,0 +1,18 @@
+.SH NAME
+man \- an interface to the system reference manuals
+.SH SYNOPSIS
+\fBman\fR [\fB-k\fR|\fB-f\fR] \fIpage\fR
+.SH DESCRIPTION
+\fBman\fR shows the manual page of a command. Every command in /bin has one: the main ones are written out in full, the others give the one-line summary.
+.PP
+Inside the pager: \fBspace\fR or \fBf\fR next page, \fBb\fR back, \fBj\fR/\fBk\fR one line, \fB/\fItext\fR search, \fBn\fR next match, \fBq\fR quit.
+.SH OPTIONS
+.TP
+.B -k keyword
+Search the names and descriptions of all commands (same as \fBapropos\fR).
+.TP
+.B -f name
+Show the one-line description (same as \fBwhatis\fR).
+.SH EXAMPLES
+ man ls
+ man -k network

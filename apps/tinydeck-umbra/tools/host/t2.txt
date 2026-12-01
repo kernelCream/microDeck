@@ -1,0 +1,23 @@
+30
+shot
+# to the beetles: shoot them
+60 r
+20 !s
+20 !s
+shot
+60 r
+20 !s
+20 !s
+40 r
+shot
+# the pit
+30 r
+10 r!j
+30 r
+shot
+120 r
+shot
+20 !p
+shot
+60 r
+shot

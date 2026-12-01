@@ -1,0 +1,16 @@
+# CYD brightness setting: SIM_EXT=1 tools/sim.sh sim/t_extbright.txt
+wait 2500
+key s
+wait 600
+key . . . .
+wait 400
+shot b01_cydbright
+key /
+wait 300
+key /
+wait 1500
+shot b02_cydbright_up
+key , , , , , , , , ,
+wait 1500
+shot b03_cydbright_min
+quit

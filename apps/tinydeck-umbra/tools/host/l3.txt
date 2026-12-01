@@ -1,0 +1,11 @@
+45 r
+pos
+3 u
+10 u!s
+pos
+40
+pos
+shot
+120 r
+pos
+shot

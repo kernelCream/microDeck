@@ -1,0 +1,10 @@
+tp 72 15 0
+3 u
+12 u!s
+90
+pos
+shot
+5 !p
+150 r
+pos
+shot

@@ -1,0 +1,23 @@
+wait 2500
+shot 01_intro
+key ENTER
+wait 300
+key ENTER
+wait 2500
+shot 02_intro2
+key ENTER ENTER ENTER ENTER ENTER ENTER ENTER ENTER
+wait 300
+shot 03_prompt
+type Ada
+wait 200
+shot 04_prompt_typed
+key ENTER
+wait 2500
+shot 05_bubble
+key ENTER ENTER ENTER
+wait 1500
+shot 06_home
+key DOWN
+wait 1500
+shot 07_home_console
+mem

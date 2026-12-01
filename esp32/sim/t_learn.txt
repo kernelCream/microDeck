@@ -1,0 +1,47 @@
+wait 1800
+key ENTER ENTER ENTER ENTER ENTER ENTER ENTER ENTER ENTER ENTER
+wait 300
+type Ada
+key ENTER
+wait 600
+key ESC
+wait 800
+shot 10_home
+key ENTER
+wait 600
+shot 11_chapters
+key ENTER
+wait 600
+shot 12_lessons
+key ENTER
+wait 2500
+shot 13_talk
+key ENTER
+wait 1500
+key ENTER
+wait 400
+shot 14_example
+key ENTER
+wait 400
+shot 15_example_ran
+key ENTER
+wait 400
+shot 16_challenge
+key ENTER
+wait 400
+shot 17_console_mission
+type print('Hello, Byte!')
+wait 200
+shot 18_console_typed
+key ENTER
+wait 500
+shot 19_mission_done
+wait 2000
+shot 20_back_lesson_quiz
+key 2
+wait 300
+shot 21_quiz_answered
+key ENTER
+wait 1200
+shot 22_lesson_done
+mem

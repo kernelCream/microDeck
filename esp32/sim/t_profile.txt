@@ -1,0 +1,50 @@
+wait 1800
+key p
+wait 1200
+shot 60_profile
+key RIGHT RIGHT DOWN
+wait 300
+shot 61_profile_badge
+key ESC
+wait 400
+key l
+wait 500
+key ENTER
+wait 500
+key DOWN
+wait 300
+key ENTER
+wait 500
+shot 62_ch2_l2_talk
+key ENTER
+wait 300
+key ENTER
+wait 300
+shot 63_ex
+key ENTER
+wait 300
+key ENTER
+wait 300
+shot 64_challenge
+key OPT
+wait 1500
+shot 65_hint
+key ENTER ENTER
+wait 300
+key ENTER
+wait 500
+type xp = 100
+key ENTER
+wait 300
+type xp *= 2
+key ENTER
+wait 600
+shot 66_mission_ok
+wait 2200
+shot 67_after_mission
+key 1
+wait 600
+shot 68_quiz
+key ENTER
+wait 1500
+shot 69_done

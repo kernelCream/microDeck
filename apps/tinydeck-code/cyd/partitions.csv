@@ -1,0 +1,5 @@
+# TinyDeck Code's CYD side on its own (TinyDeck Home gives it the "code" slot instead)
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x5000
+otadata,  data, ota,     0xe000,   0x2000
+factory,  app,  factory, 0x10000,  0x100000

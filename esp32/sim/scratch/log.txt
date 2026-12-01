@@ -1,0 +1,2 @@
+boot ok
+byte awake

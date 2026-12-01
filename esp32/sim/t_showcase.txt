@@ -1,0 +1,55 @@
+wait 300
+shot s01_boot_rain
+wait 1300
+shot s02_logo
+wait 1500
+shot s03_home
+key l
+wait 700
+shot s04_chapters
+key ENTER
+wait 500
+key ENTER
+wait 1500
+shot s05_lesson_talk
+key ENTER ENTER
+wait 400
+key ENTER
+wait 1300
+shot s06_example
+key ESC ESC ESC
+wait 400
+key c
+wait 400
+type secret = 'attack at dawn'
+key ENTER
+type ''.join(chr((ord(c) - 94) % 26 + 97) if c != ' ' else c for c in secret)
+key ENTER
+type for b in b'Hi!':
+key ENTER
+type print(b, hex(b), '{:08b}'.format(b))
+key ENTER ENTER
+wait 500
+shot s07_console
+key ESC
+wait 300
+key a
+wait 300
+key ENTER
+wait 900
+shot s08_oracle
+key ESC
+wait 300
+key ENTER
+wait 300
+key DOWN
+key ENTER
+wait 400
+key ENTER
+wait 700
+shot s09_vault
+key ESC ESC ESC
+wait 400
+key p
+wait 1200
+shot s10_profile

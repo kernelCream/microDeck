@@ -1,0 +1,31 @@
+wait 1800
+shot 40_home_lv10
+key a
+wait 700
+shot 41_arcade
+key UP ENTER
+wait 800
+shot 42_oracle
+key 1
+wait 1500
+key ESC
+wait 800
+shot 44_oracle_over
+key ENTER
+wait 500
+key UP ENTER
+wait 600
+shot 45_vault_list
+key ENTER
+wait 600
+shot 46_vault
+key TAB
+wait 500
+type vault
+key ENTER
+wait 300
+shot 47_vault_console
+key ESC ESC
+wait 300
+mem
+quit

@@ -1,0 +1,10 @@
+{
+    "deploy": ["../deploy.md"],
+    "docs": "",
+    "features": ["USB-OTG", "WiFi"],
+    "images": [],
+    "mcu": "esp32s3",
+    "product": "M5Stack Cardputer ADV (SnakeByte)",
+    "url": "https://docs.m5stack.com/",
+    "vendor": "M5Stack"
+}

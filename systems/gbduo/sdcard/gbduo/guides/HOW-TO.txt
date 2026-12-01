@@ -1,0 +1,20 @@
+# Guides for the bottom screen
+
+Name a text file after the ROM, without its extension:
+
+  /gbduo/roms/Tetris (World).gb  ->  /gbduo/guides/Tetris (World).txt
+
+Lines starting with # are headings (drawn in colour).
+Lines starting with > are notes (drawn dimmer).
+
+Scroll by dragging on the CYD, tapping its top or bottom half,
+or with Fn+; and Fn+. on the Cardputer.
+
+# Maps
+
+Put pictures in a folder with the same name:
+
+  /gbduo/guides/Tetris (World)/level-1.jpg
+
+JPG and BMP are fastest. Drag to pan, tap FIT to see it whole,
+tap < and > to change picture.

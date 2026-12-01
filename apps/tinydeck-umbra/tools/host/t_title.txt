@@ -1,0 +1,6 @@
+mode 1 0
+70
+shot
+mode 2 1
+40
+shot

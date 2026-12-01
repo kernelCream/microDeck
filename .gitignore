@@ -1,0 +1,101 @@
+# microDeck: only source goes to git. Builds, toolchains, data packs, ROMs and flash dumps stay local.
+# The README lists what to download or generate instead.
+
+# ---- build output
+build/
+build_*/
+build-*/
+.pio/
+managed_components/
+sdkconfig.old
+*.o
+*.obj
+*.elf
+*.map
+*.log
+compile_commands.json
+__pycache__/
+*.pyc
+
+# ---- downloaded toolchains and libraries (fetched per the README)
+venv/
+.venv/
+/esp32/tools/micropython/
+/third-party/
+
+# ---- big data, made by the apps' tools or downloaded (see the README)
+/data/
+
+# ---- prebuilt images, flash backups (they hold settings and Wi-Fi passwords), the old image library
+/esp32/backup/
+/esp32/build/
+/esp32/release/
+/esp32/firmware-library/
+/esp32/tools/firmware/
+release/
+*.img
+
+# ---- games and art from ROMs: never in the repo
+*.gb
+*.gbc
+*.sgb
+*.sav
+*.rtc
+*.sym
+
+# ---- PC test programs and their pictures (tools/host builds them)
+**/tools/host/out/
+**/tools/host/obj/
+*.ppm
+# prebuilt app images and big preview renders
+**/dist/
+/apps/tinydeck-pinball/preview/anim*.gif
+
+# ---- editors, OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# ---- Claude Code's local settings
+.claude/settings.local.json
+
+# ---- PC test programs (compiled, no extension)
+/apps/tinydeck-writer/tools/host/mkwelcome
+/apps/tinydeck-writer/tools/host/shot
+/apps/tinydeck-writer/tools/host/ui
+/apps/tinydeck-writer/tools/host/ftest
+/apps/tinydeck-writer/tools/host/mz.o
+/apps/tinydeck-pinball/tools/host/simtest
+/apps/tinydeck-code/tools/host/runlua
+/apps/tinydeck-code/tools/host/shot
+/apps/tinydeck-code/tools/host/chk
+/apps/tinydeck-wiki/tools/host/mkask
+/apps/tinydeck-wiki/tools/host/ui
+/apps/tinydeck-wiki/tools/host/askq
+/apps/tinydeck-wiki/tools/host/ui_ask
+/apps/tinydeck-wiki/tools/host/uimem
+/apps/tinydeck-wiki/tools/host/mz.o
+/apps/tinydeck-tilt/tools/host/preview
+/apps/tinydeck-tilt/tools/host/phystest
+/apps/tinydeck-clump/tools/host/bot
+/apps/tinydeck-clump/tools/host/cpscreen
+/apps/tinydeck-clump/tools/host/spiky2
+/apps/tinydeck-clump/tools/host/plank
+/apps/tinydeck-clump/tools/host/song
+/apps/tinydeck-clump/tools/host/shot_asan
+/apps/tinydeck-clump/tools/host/mkmesh
+/apps/tinydeck-clump/tools/host/shot
+/apps/tinydeck-clump/tools/host/climb
+/apps/tinydeck-clump/tools/host/spiky
+/apps/tinydeck-umbra/tools/host/snd
+/apps/tinydeck-umbra/tools/host/play
+/apps/tinydeck-aquarium/tools/host/prof
+/apps/tinydeck-aquarium/tools/host/prof2
+/apps/tinydeck-aquarium/tools/host/view
+/apps/tinydeck-pinball/tools/host/inlane
+/apps/tinydeck-pinball/tools/host/shot
+/apps/tinydeck-pinball/tools/host/gametest
+/apps/tinydeck-sky/tools/host/view
+/apps/tinydeck-code/tools/host/obj/lctype.o
+/apps/tinydeck-code/tools/host/obj/lopcodes.o

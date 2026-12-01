@@ -1,0 +1,17 @@
+# TinyDeck Home: one flash for everything (8 MB). Home is the factory app; the big firmwares have
+# their own slots; "sd" takes whichever app from the SD card (/tinydeck/apps) is wanted. Each
+# firmware keeps its data partition (looked up by name) where it always was.
+# 2026-11-24: Rally and Code moved to the SD card; their room became the 1 MB "sd" slot.
+# 2026-11-27: dark116 moved to the SD card too; its 1856 KB slot joined "sd" (now 2880 KB). The OTA
+#             subtypes stay contiguous (the bootloader indexes them by ota_seq % count).
+# Name,    Type, SubType,  Offset,    Size
+nvs,       data, nvs,      0x9000,    0x5000
+otadata,   data, ota,      0xe000,    0x2000
+factory,   app,  factory,  0x10000,   0x160000
+sd,        app,  ota_0,    0x170000,  0x2D0000
+snakebyte, app,  ota_1,    0x440000,  0x1B0000
+groove,    app,  ota_2,    0x5F0000,  0x80000
+flight,    app,  ota_3,    0x670000,  0x70000
+vfs,       data, 0x83,     0x6E0000,  0x80000
+rootfs,    data, littlefs, 0x760000,  0x60000
+ghosts,    data, 0x40,     0x7C0000,  0x40000

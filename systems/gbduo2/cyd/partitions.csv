@@ -1,0 +1,7 @@
+# GBDuo 2 on the CYD (4 MB): the app, and the rest for cartridges the Cardputer sends (kept between
+# sessions, see main/romcache.cpp).
+# Name,    Type, SubType, Offset,   Size
+nvs,       data, nvs,     0x9000,   0x5000
+otadata,   data, ota,     0xe000,   0x2000
+factory,   app,  factory, 0x10000,  0x100000
+romcache,  data, 0x40,    0x110000, 0x2F0000

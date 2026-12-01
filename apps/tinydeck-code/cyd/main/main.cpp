@@ -1,0 +1,242 @@
+// TinyDeck Code, the CYD: the editor's window. The Cardputer sends what to show (rows of code with
+// their colours, the tabs, the cursor, pop-ups) and, while a program runs, its drawing commands;
+// this side draws it all and sends back touches.
+#include "ili9341.h"
+#include "code.h"
+#include "view.h"
+#include "driver/uart.h"
+#include "driver/gpio.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
+#include "esp_private/periph_ctrl.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "nvs_flash.h"
+#include "nvs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include <string.h>
+#include <stdlib.h>
+
+static const uart_port_t PORT = UART_NUM_0;
+static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
+static const int BAND = 16;
+
+// ---------------------------------------------------------------- TinyDeck Home: the way back
+static void tdk_home_feed(uint8_t c)
+{
+    static const char M[] = "!TDHOME!";
+    static uint8_t k = 0;
+    if (c == (uint8_t)M[k]) {
+        if (++k < 8) return;
+        k = 0;
+        const esp_partition_t *home = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+        if (home && home != esp_ota_get_running_partition()) {
+            esp_ota_set_boot_partition(home);
+            vTaskDelay(pdMS_TO_TICKS(20));
+            esp_restart();
+        }
+    } else k = c == '!' ? 1 : 0;
+}
+
+// ---------------------------------------------------------------- the link
+static SemaphoreHandle_t s_tx;
+static void send(uint8_t type, const void *p, int n)
+{
+    uint8_t buf[32];
+    if (n > 24) return;
+    int len = cd_frame(buf, type, p, n);
+    xSemaphoreTake(s_tx, portMAX_DELAY);
+    uart_write_bytes(PORT, buf, len);
+    xSemaphoreGive(s_tx);
+}
+static void link_init()
+{
+    if (uart_is_driver_installed(PORT)) uart_driver_delete(PORT);
+    periph_module_reset(PERIPH_UART0_MODULE);
+    periph_module_enable(PERIPH_UART0_MODULE);
+    uart_config_t uc = {};
+    uc.baud_rate = CD_BAUD;
+    uc.data_bits = UART_DATA_8_BITS;
+    uc.parity = UART_PARITY_DISABLE;
+    uc.stop_bits = UART_STOP_BITS_1;
+    uc.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    uc.source_clk = UART_SCLK_APB;
+    uart_driver_install(PORT, 16384, 1024, 0, nullptr, 0);
+    for (int i = 0; i < 5 && uart_param_config(PORT, &uc) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    uart_set_baudrate(PORT, CD_BAUD);
+}
+
+static VModel M;
+static uint32_t s_frames_in, s_heard_at;
+// everything waiting: true if the picture changed. Stops at a program's frame (*flip).
+static bool poll_link(int wait_ms, bool *flip)
+{
+    static cd_parser_t ps;
+    static uint8_t rx[1024];
+    bool changed = false;
+    int n = uart_read_bytes(PORT, rx, 1, pdMS_TO_TICKS(wait_ms));
+    while (n > 0) {
+        for (int i = 0; i < n; i++) {
+            tdk_home_feed(rx[i]);
+            uint8_t type;
+            const uint8_t *p;
+            int len;
+            if (!cd_feed(&ps, rx[i], &type, &p, &len)) continue;
+            s_frames_in++;
+            s_heard_at = ms();
+            if (type == CD_BRIGHT && len >= 1) { lcd::backlight(p[0] * 100 / 255); continue; }
+            bool f = false;
+            if (vm_apply(M, type, p, len, &f)) changed = true;
+            if (f) { *flip = true; changed = true; }
+        }
+        if (*flip) return changed;   // the rest after this frame is shown
+        size_t more = 0;
+        uart_get_buffered_data_len(PORT, &more);
+        if (!more) break;
+        n = uart_read_bytes(PORT, rx, more < sizeof rx ? more : sizeof rx, 0);
+    }
+    return changed;
+}
+
+// ---------------------------------------------------------------- touch (XPT2046, TinyDeck Groove's calibration)
+static const gpio_num_t T_CLK = GPIO_NUM_25, T_MOSI = GPIO_NUM_32, T_MISO = GPIO_NUM_39, T_CS = GPIO_NUM_33;
+static float cal[6];
+static bool cal_ok;
+static inline void tdelay() { for (volatile int i = 0; i < 12; i = i + 1) {} }
+static int xpt(uint8_t c)
+{
+    gpio_set_level(T_CS, 0);
+    for (int i = 7; i >= 0; i--) {
+        gpio_set_level(T_MOSI, (c >> i) & 1);
+        gpio_set_level(T_CLK, 1); tdelay();
+        gpio_set_level(T_CLK, 0); tdelay();
+    }
+    uint32_t v = 0;
+    for (int i = 0; i < 16; i++) {
+        gpio_set_level(T_CLK, 1); tdelay();
+        v = v << 1 | gpio_get_level(T_MISO);
+        gpio_set_level(T_CLK, 0); tdelay();
+    }
+    gpio_set_level(T_CS, 1);
+    if (v & 0x8000) return -1;
+    return (v >> 3) & 0xFFF;
+}
+static bool touch_xy(int *x, int *y)
+{
+    static uint32_t last;
+    static int px, py;
+    int z1 = xpt(0xB0), z2 = xpt(0xC0);
+    int z = (z1 > 0 && z2 >= 0) ? z1 + 4095 - z2 : 0;
+    if (z > 350) {
+        xpt(0xD0);
+        int rx = xpt(0xD0);
+        xpt(0x90);
+        int ry = xpt(0x90);
+        if (rx > 0 && ry > 0 && rx < 4095 && ry < 4095) { px = rx; py = ry; last = ms(); }
+    }
+    xpt(0x80);
+    if (!last || ms() - last > 50 || !cal_ok) return false;
+    int sx = (int)(cal[0] * px + cal[1] * py + cal[2]), sy = (int)(cal[3] * px + cal[4] * py + cal[5]);
+    *x = sx < 0 ? 0 : sx > 319 ? 319 : sx;
+    *y = sy < 0 ? 0 : sy > 239 ? 239 : sy;
+    return true;
+}
+static void touch_task(void *)
+{
+    bool down = false;
+    int lx = 0, ly = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(16));
+        int x = 0, y = 0;
+        bool d = touch_xy(&x, &y);
+        if (d) {
+            uint8_t m[5] = {(uint8_t)(down ? 2 : 1), (uint8_t)x, (uint8_t)(x >> 8), (uint8_t)y, (uint8_t)(y >> 8)};
+            send(CD_TOUCH, m, 5);
+            lx = x; ly = y;
+        } else if (down) {
+            uint8_t m[5] = {0, (uint8_t)lx, (uint8_t)(lx >> 8), (uint8_t)ly, (uint8_t)(ly >> 8)};
+            send(CD_TOUCH, m, 5);
+        }
+        down = d;
+    }
+}
+
+// ---------------------------------------------------------------- drawing
+static uint16_t *bands[3];
+static void draw()
+{
+    uint32_t now = ms();
+    lcd::frame_begin();
+    for (int y = 0, b = 0; y < CD_H; y += BAND, b = (b + 1) % 3) {
+        vm_band(M, bands[b], y, y + BAND, true, now);
+        lcd::band(bands[b], BAND);
+    }
+    lcd::wait();
+}
+
+extern "C" void app_main()
+{
+    s_tx = xSemaphoreCreateMutex();
+    link_init();
+    if (nvs_flash_init() == ESP_OK) {
+        nvs_handle_t h;
+        if (nvs_open("groove", NVS_READONLY, &h) == ESP_OK) {
+            size_t n = sizeof cal;
+            cal_ok = nvs_get_blob(h, "cal", cal, &n) == ESP_OK && n == sizeof cal;
+            nvs_close(h);
+        }
+    }
+    gpio_config_t g = {};
+    g.pin_bit_mask = (1ULL << T_CLK) | (1ULL << T_MOSI) | (1ULL << T_CS);
+    g.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&g);
+    g.pin_bit_mask = (1ULL << T_MISO) | (1ULL << GPIO_NUM_36);
+    g.mode = GPIO_MODE_INPUT;
+    gpio_config(&g);
+    gpio_set_level(T_CS, 1);
+
+    lcd::init();
+    for (auto &b : bands) b = (uint16_t *)heap_caps_malloc(CD_W * BAND * 2, MALLOC_CAP_DMA);
+    uint8_t *canvas = (uint8_t *)heap_caps_malloc(CD_W * CD_H, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!bands[0] || !bands[1] || !bands[2] || !canvas) {
+        lcd::fill(0x00F8);
+        for (;;) vTaskDelay(1000);
+    }
+    vm_init(M, canvas);
+    xTaskCreatePinnedToCore(touch_task, "touch", 3072, nullptr, 3, nullptr, 0);
+    vTaskPrioritySet(nullptr, 5);
+    send(CD_HELLO, nullptr, 0);
+    draw();
+    esp_ota_mark_app_valid_cancel_rollback();
+
+    uint32_t drawn_at = 0, hello_at = ms(), frames_seen = 0, frames_at = ms(), fps_at = ms(), fps = 0;
+    bool dirty = true;
+    for (;;) {
+        bool flip = false;
+        if (poll_link(dirty ? 0 : 15, &flip)) dirty = true;
+        uint32_t now = ms();
+        // nothing heard for 2 s: the link again from scratch, and ask for everything
+        if (s_frames_in != frames_seen) { frames_seen = s_frames_in; frames_at = now; }
+        else if (now - frames_at > 2000) {
+            frames_at = now;
+            xSemaphoreTake(s_tx, portMAX_DELAY);
+            link_init();
+            xSemaphoreGive(s_tx);
+        }
+        if (now - s_heard_at > 1500 && now - hello_at > 1000) { hello_at = now; send(CD_HELLO, nullptr, 0); }
+        // a program's frame: at once. The editor: when it changed, and for the cursor's blink.
+        bool canvas = M.st.mode == MODE_CANVAS;
+        bool blink = !canvas && now - drawn_at > 265;
+        if (canvas ? flip : ((dirty && now - drawn_at > 20) || blink)) {
+            draw();
+            drawn_at = now;
+            dirty = false;
+            fps++;
+        }
+        if (now - fps_at > 2000) { uint8_t f = (uint8_t)(fps * 1000 / (now - fps_at)); send(CD_FPS, &f, 1); fps = 0; fps_at = now; }
+    }
+}

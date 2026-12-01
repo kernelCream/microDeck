@@ -1,0 +1,15 @@
+60 r
+pos
+13 !s
+13 !s
+13 !s
+30
+pos
+shot
+100 r
+pos
+100 r
+pos
+shot
+60 r
+pos

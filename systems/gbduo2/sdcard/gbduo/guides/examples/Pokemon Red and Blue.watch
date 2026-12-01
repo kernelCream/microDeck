@@ -1,0 +1,10 @@
+# Pokemon Red / Blue (international), from the pokered disassembly's RAM map (wram.asm).
+# Rename this file after your ROM, e.g. "Pokemon - Red Version (USA, Europe) (SGB Enhanced).watch",
+# and put it in /gbduo/guides. Not checked against every release: if a value looks wrong, the
+# address differs in your version.
+Money   = bcd3 D347
+Badges  = bits D356
+Party   = u8   D163
+X       = u8   D362
+Y       = u8   D361
+map     = D35E

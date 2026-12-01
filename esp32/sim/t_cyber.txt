@@ -1,0 +1,123 @@
+wait 1800
+mem
+key a
+wait 700
+shot c01_arcade
+key ENTER
+wait 600
+mem
+shot c02_phish
+key 2
+wait 300
+shot c03_phish_answer
+wait 4700
+key 1
+wait 300
+shot c04_phish2
+key ESC
+wait 800
+shot c05_phish_over
+mem
+key ENTER
+wait 600
+mem
+key DOWN ENTER
+wait 800
+shot c06_firewall_banner
+wait 3500
+shot c07_firewall
+key ENTER
+wait 60
+shot c08_firewall_zap
+wait 3000
+shot c09_firewall_later
+key ESC
+wait 800
+key ENTER
+wait 600
+mem
+key DOWN ENTER
+wait 2500
+shot c10_loghunt
+key ENTER
+wait 100
+shot c11_loghunt_flag
+wait 4000
+shot c12_loghunt_later
+key ESC
+wait 800
+key ENTER
+wait 600
+mem
+key DOWN ENTER
+wait 600
+shot c13_heist_list
+key ENTER
+wait 600
+shot c14_brief
+key ENTER
+wait 600
+mem
+shot c15_heist
+type nmap 10.0.0.0/24
+key ENTER
+wait 3500
+shot c16_nmap
+type nmap 10.0.0.1
+key ENTER
+wait 300
+shot c17_oos
+type nmap 10.0.0.5
+key ENTER
+wait 2500
+type ftp 10.0.0.5
+key ENTER
+wait 1500
+type ls
+key ENTER
+type cat old_backup.txt
+key ENTER
+wait 300
+shot c18_ftp
+type bye
+key ENTER
+type ssh baker@10.0.0.5
+key ENTER
+wait 200
+type croissant42
+key ENTER
+wait 800
+type cat flag.txt
+key ENTER
+wait 4000
+shot c19_flag
+mem
+key ENTER
+wait 600
+shot c20_list_after
+key ESC
+wait 600
+key ESC
+wait 600
+mem
+shot c21_arcade_after
+key ESC
+wait 600
+key p
+wait 1200
+key LEFT LEFT
+wait 300
+shot c22_profile
+key ESC
+wait 500
+key s
+wait 600
+key DOWN DOWN DOWN DOWN DOWN
+wait 300
+shot c23_settings
+key ENTER
+wait 600
+shot c24_radio
+key ESC
+wait 300
+quit

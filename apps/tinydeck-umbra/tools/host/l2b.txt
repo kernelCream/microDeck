@@ -1,0 +1,60 @@
+60 r
+pos
+13 !s
+13 !s
+13 !s
+30
+pos
+shot
+100 r
+pos
+100 r
+pos
+shot
+60 r
+pos
+5 !p
+pos
+40 r
+10 r!j
+20 r
+10 r!j
+30 r
+pos
+shot
+55 r
+pos
+10 u
+pos
+80 r
+pos
+shot
+120 r
+pos
+10 r!j
+20 r
+5 !p
+pos
+40 r
+pos
+150 r
+pos
+shot
+40 r
+pos
+6 l
+pos
+1 !j
+pos
+4 j
+pos
+4 j
+pos
+4 j
+pos
+4 jr
+pos
+4 jr
+pos
+8 r
+pos

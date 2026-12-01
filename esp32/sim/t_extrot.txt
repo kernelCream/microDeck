@@ -1,0 +1,20 @@
+# Second-screen orientations: SIM_EXT=1 tools/sim.sh sim/t_extrot.txt
+wait 2500
+key s
+wait 600
+key . . . . . . . . .
+wait 1500
+shot r1_180
+key /
+wait 1500
+shot r2_mirror
+key /
+wait 1500
+shot r3_vflip
+key /
+wait 600
+shot r4_off
+key /
+wait 2500
+shot r5_normal
+quit

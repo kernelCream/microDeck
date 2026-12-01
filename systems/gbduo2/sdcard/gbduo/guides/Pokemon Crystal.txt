@@ -1,0 +1,145 @@
+# Pokemon Crystal - route guide
+> Fn+; and Fn+. scroll. The MAPS page follows you as you walk.
+> Levels are each leader's strongest Pokemon.
+
+# Controls on the deck
+Save in the game as usual (Start > Save): GBDuo 2 keeps it on the card next to the ROM.
+Fn+S / Fn+L: quick save state / load (slot 1). The SAVES page has all four slots.
+
+# 1. New Bark Town
+Set the clock, then visit Prof. Elm. Pick Cyndaquil (Fire), Totodile (Water) or Chikorita (Grass, the hard mode early on).
+Totodile has the easiest first half.
+Head west: Route 29 to Cherrygrove City. The old man there shows you around and gives a map card.
+
+# 2. Mr. Pokemon
+North on Routes 30 and 31 to Mr. Pokemon's house. He gives you a Mystery Egg; Prof. Oak gives you the Pokedex.
+Back in Cherrygrove your rival attacks with the starter strong against yours.
+Return to Elm, then north again to Violet City.
+> Catch a Pidgey or Hoothoot and a Bellsprout on the way; Geodude in Dark Cave (Route 31 side).
+
+# 3. Violet City - Falkner (Flying)
+Climb Sprout Tower first (the Elder gives HM05 Flash).
+Falkner: Pidgeotto Lv13. Rock, Electric and Ice work well. Geodude walls him.
+Badge: Zephyr. Elm's aide in the Pokemon Center gives you the Egg to hatch (Togepi).
+
+# 4. Ruins of Alph, Union Cave
+South on Route 32. The Ruins of Alph have sliding-panel puzzles (Unown).
+Union Cave leads to Route 33 and Azalea Town.
+
+# 5. Azalea Town - Bugsy (Bug)
+Clear Slowpoke Well (Team Rocket) south of town first.
+Kurt turns Apricorns into special balls: pick them from trees.
+Bugsy: Scyther Lv16 (Fury Cutter grows each turn). Fire, Flying and Rock win.
+Badge: Hive (Cut works outside battle).
+Your rival waits at the west gate.
+
+# 6. Ilex Forest
+Herd the charcoal man's Farfetch'd back to him: you get HM01 Cut. Cut the tree to go north.
+
+# 7. Goldenrod City - Whitney (Normal)
+Big city: Bike Shop (free Bicycle), Department Store, Game Corner, Radio Tower, Underground.
+Whitney: Miltank Lv19 (Rollout, Milk Drink). Bring a Fighting type (Mike on Dept. Store 5F trades a Machop for an Abra) or Geodude/Onix to take Rollout.
+> Kyle in Violet City also trades an Onix for a Bellsprout.
+She cries after losing: talk to her again for the Plain Badge.
+The Flower Shop then gives the SquirtBottle.
+
+# 8. Routes 35-36, National Park
+Bug-Catching Contest: Tuesday, Thursday, Saturday.
+The odd tree on Route 36 is Sudowoodo: water it with the SquirtBottle (Lv20).
+
+# 9. Ecruteak City - Morty (Ghost)
+Burned Tower: your rival, then three legendary beasts run off (Raikou, Entei, Suicune).
+Beat the five Kimono Girls in the dance theater: HM03 Surf.
+Morty: Gengar Lv25. Ghost moves do nothing to Normal types; Dark and Ghost moves hit hard. Bite and Crunch help.
+Badge: Fog (Surf outside battle).
+
+# 10. Olivine City
+Jasmine is at the top of the Lighthouse with a sick Ampharos: she needs medicine from Cianwood.
+Surf west across Routes 40-41 (Whirl Islands in the middle).
+
+# 11. Cianwood City - Chuck (Fighting)
+Chuck: Poliwrath Lv30. Flying and Psychic.
+Badge: Storm (Fly outside battle). His wife gives HM02 Fly.
+The pharmacy gives the SecretPotion.
+Suicune shows itself on the north shore and runs.
+
+# 12. Olivine City - Jasmine (Steel)
+Give Ampharos the medicine, then Jasmine opens her gym.
+Jasmine: Steelix Lv35 (and two Magnemite). Fire, Fighting, Ground. Water and Ground for Steelix.
+Badge: Mineral.
+
+# 13. Mahogany Town, Lake of Rage
+Route 42 east of Ecruteak (through Mt. Mortar).
+Lake of Rage, north: the red Gyarados (Lv30, catch it or keep its Red Scale). Lance asks for help.
+The souvenir shop hides the Team Rocket base: clear it with Lance. He gives HM06 Whirlpool.
+Pryce (Ice): Piloswine Lv34. Fire, Fighting, Rock, Steel.
+Badge: Glacier (Whirlpool outside battle).
+
+# 14. Radio Tower, Goldenrod
+Team Rocket takes the tower.
+Underground (south entrance): the Basement Key comes from the fake Director in the tower; find the real Director in the warehouse, get the Card Key.
+Top floor: the Rocket boss. The Director gives you the Clear Bell.
+> The Clear Bell lets you into Tin Tower (Ecruteak, past the Wise Trio): Suicune waits on its first floor.
+
+# 15. Blackthorn City - Clair (Dragon)
+Route 44 and the Ice Path (HM07 Waterfall inside).
+Clair: Kingdra Lv40 (and Dragonair). Kingdra is only weak to Dragon; Ice is fine for the Dragonair.
+She sends you to the Dragon's Den. Answer the Elder kindly for the badge, and later a Dratini.
+Badge: Rising (Waterfall outside battle).
+
+# 16. To the Pokemon League
+Elm gives a Master Ball after your 8th badge.
+Surf east from New Bark Town: Route 27, Tohjo Falls, Route 26, Victory Road.
+Level to about 45-50 and stock Full Restores and Revives.
+
+# 17. Elite Four
+Will (Psychic): Xatu Lv42. Dark, Ghost, Bug.
+Koga (Poison): Crobat Lv44. Psychic, Ground.
+Bruno (Fighting): Machamp Lv46. Psychic, Flying.
+Karen (Dark): Houndoom Lv47. Fighting, Bug. Umbreon is the wall.
+Lance (Dragon): three Dragonite, Lv50 top. Ice moves; Electric for Gyarados and Aerodactyl, Rock for Charizard.
+
+# 18. Kanto
+Elm gives the S.S. Ticket: the S.S. Aqua sails from Olivine to Vermilion (Monday, Friday).
+Eight more gyms, any order:
+Lt. Surge, Vermilion (Electric)
+Sabrina, Saffron (Psychic)
+Erika, Celadon (Grass)
+Janine, Fuchsia (Poison)
+Misty, Cerulean (Water) - away on Cerulean Cape at first
+Brock, Pewter (Rock)
+Blaine, Cinnabar (Fire) - now in the Seafoam Islands cave
+Blue, Viridian (mixed) - opens last
+The Power Plant's missing part is in Cerulean (the Rocket in the gym). Fixing it brings back the Magnet Train and the Radio Card's Kanto station.
+Snorlax on Route 11: play the Pokemon Flute station on the radio next to it.
+
+# 19. Legends
+Raikou, Entei: roam Johto. Use Mean Look or a fast sleep move; check the Pokedex area map.
+Suicune: Tin Tower 1F with the Clear Bell (Lv40, it does not roam in Crystal).
+Lugia: Silver Wing from the old man in Pewter City, then the Whirl Islands basement (Lv60).
+Ho-Oh: after the Elite Four and with all three beasts caught, a sage in Tin Tower gives the Rainbow Wing. Ho-Oh waits on the roof (Lv60).
+Red: Mt. Silver, west of Route 28, after Oak lets you in (16 badges). Pikachu Lv81: bring your best.
+> Celebi (GS Ball) only works in the 3DS Virtual Console release.
+
+# Day, night, weekdays
+Morning 4-10, day 10-18, night 18-4. Some Pokemon only appear at one time.
+The Week Siblings give items, one per weekday (Routes 29, 32, 36, 37, 40, 43, Blackthorn).
+Lapras: Union Cave basement on Fridays.
+
+# Type chart, the short one
+Fire > Grass Ice Bug Steel
+Water > Fire Ground Rock
+Grass > Water Ground Rock
+Electric > Water Flying
+Ice > Grass Ground Flying Dragon
+Fighting > Normal Ice Rock Dark Steel
+Ground > Fire Electric Poison Rock Steel
+Flying > Grass Fighting Bug
+Psychic > Fighting Poison
+Rock > Fire Ice Flying Bug
+Ghost > Ghost Psychic
+Dark > Ghost Psychic
+Dragon > Dragon
+Steel > Ice Rock
+Bug > Grass Psychic Dark
+Poison > Grass

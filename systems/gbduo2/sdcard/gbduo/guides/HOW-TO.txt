@@ -1,0 +1,35 @@
+# Guides, maps and live values for the Cardputer's screen
+
+Name a text file after the ROM, without its extension:
+
+  /gbduo/roms/Tetris (World).gb  ->  /gbduo/guides/Tetris (World).txt
+
+Lines starting with # are headings (drawn in colour).
+Lines starting with > are notes (drawn dimmer).
+Scroll with Fn+; and Fn+. on the Cardputer.
+
+# Maps
+
+Put pictures in a folder with the same name:
+
+  /gbduo/guides/Tetris (World)/level-1.jpg
+
+JPG and BMP are fastest. Fn+arrows pan, Fn+Enter fits the picture,
+Fn+[ and Fn+] change picture.
+
+# Live values (the GAME page)
+
+The Cardputer runs the same game as the CYD, frame for frame, so it can
+read the game's memory. A .watch file next to the guide names values:
+
+  /gbduo/guides/Tetris (World).watch
+
+  Score  = bcd3 C0A0     name = type address (hex)
+  Lines  = u16  C0A3     types: u8 u16 s8 hex bcd1..bcd4 bits
+  map    = D35E          the MAPS page follows this byte
+
+With a "map" line, the MAPS page picks the picture whose name starts
+with that byte in hex as you move: "00 Pallet Town.png", "0c.jpg"...
+
+Addresses come from a game's RAM map (Data Crystal, disassemblies).
+See examples/ for one.

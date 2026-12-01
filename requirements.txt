@@ -1,0 +1,11 @@
+# Python packages for microDeck's tools (flashing, packing, the SD-card push, data makers).
+#   python3 -m venv esp32/tools/venv && esp32/tools/venv/bin/pip install -r requirements.txt
+esptool==5.6.0
+pyserial==3.5
+pillow
+numpy
+requests
+mpremote==1.29.0     # SnakeByte only
+osmium==4.3.2        # Maps only (tools/mkmap.py)
+shapely==2.2.0       # Maps only
+platformio==6.2.0    # the PlatformIO CYD builds (or install it on its own)

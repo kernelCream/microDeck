@@ -1,0 +1,37 @@
+# CYD second screen: SIM_EXT=1 tools/sim.sh sim/t_ext.txt (also saves the CYD picture as *_ext.png)
+wait 2500
+shot e01_home
+key .
+wait 600
+shot e02_home_console
+key OPT
+wait 2500
+shot e03_help_bubble
+key ESC
+wait 400
+key l
+wait 600
+shot e04_chapters
+key ENTER
+wait 600
+key ENTER
+wait 1500
+shot e05_lesson_talk
+key RIGHT RIGHT RIGHT
+wait 1500
+shot e06_lesson_next
+key ESC ESC ESC
+wait 400
+key s
+wait 600
+key . . . . . . .
+wait 600
+shot e07_settings
+key ESC
+wait 300
+key a
+wait 800
+shot e08_arcade
+key ENTER
+wait 1500
+shot e09_game

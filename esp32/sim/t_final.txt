@@ -1,0 +1,33 @@
+wait 1600
+key c
+wait 400
+type scr.fill(rgb(10,10,40)); scr.circle(120,67,40,rgb(255,0,200)); scr.text('my art!',96,62,rgb(255,255,255)); scr.show()
+key ENTER
+wait 400
+shot 70_scr
+type def f(n):
+key ENTER
+type return n * 2
+key ENTER ENTER
+type [f(i) for i in range(5)]
+key ENTER
+type joke()
+key ENTER
+wait 400
+shot 71_func
+key ESC
+wait 400
+key l
+wait 300
+key ESC
+wait 300
+key a
+wait 300
+key ESC
+wait 300
+key s
+wait 300
+key DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN DOWN
+key ENTER
+wait 600
+shot 72_about
