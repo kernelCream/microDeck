@@ -99,3 +99,8 @@ release/
 /apps/tinydeck-sky/tools/host/view
 /apps/tinydeck-code/tools/host/obj/lctype.o
 /apps/tinydeck-code/tools/host/obj/lopcodes.o
+
+# ---- 3D-printed case files: kept local, not published
+*.stl
+*.STL
+/hardware/

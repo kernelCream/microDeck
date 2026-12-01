@@ -11,7 +11,7 @@ Bluetooth, IR, SSH, a level, system tools and weather. From the card it starts *
 a planetarium, a word processor, offline Wikipedia, maps, a Game Boy emulator…), installing each
 half onto its chip. Hold **G0** for 2 s in any app to go back to Home.
 
-This repository has the source, build scripts, PC test tools and the 3D-printed case. It does not
+This repository has the source, build scripts and PC test tools. It does not
 include build output, toolchains, flash backups, large data packs or game ROMs. **What you need to
 download** below lists all of them and where to get them.
 
@@ -41,7 +41,7 @@ download** below lists all of them and where to get them.
 | **CYD, ESP32-2432S028** ("Cheap Yellow Display") | 2.8" 320x240 ILI9341 + XPT2046 resistive touch, ESP32, 4 MB flash. Get the **ILI9341** version; the "2USB" ST7789 variants need display changes. |
 | A 4-wire cable | From the CYD's **P1** connector (JST 1.25 mm, 4 pin) to the Cardputer's **EXT** header. |
 | microSD card | FAT32. 4 GB is enough without the Wikipedia data, 2 GB+ more with it. |
-| The case (optional) | `hardware/case/*_v2.stl`: the back case and the lid tray that hold the CYD above the Cardputer. |
+| A case (optional) | Anything that holds the CYD above the Cardputer. The 3D-printed case files are not published here. |
 
 ### Wiring
 
@@ -293,7 +293,6 @@ CYD's touch calibration.
 | `systems/gbduo2` | Game Boy / Color in lockstep on both chips (see its README). `systems/gbduo` is the first version (the game on the Cardputer, streamed to the CYD). |
 | `systems/cyd-mirror` | CYD firmware that acts as a second screen over the link (SnakeByte's CYD half). |
 | `esp32/` | **SnakeByte OS**, the MicroPython learning OS (`firmware/pyos`, board definition in `firmware/board/CARDPUTER_ADV`), its PC simulator (`sim/`) and build/flash tools (`tools/`). |
-| `hardware/case` | The 3D-printed case (STL). `_v2` is the current revision. |
 | `requirements.txt` | Python packages for all the tools. |
 
 ---
