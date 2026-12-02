@@ -104,3 +104,4 @@ release/
 *.stl
 *.STL
 /hardware/
+/apps/tinydeck-academy/tools/host/ui

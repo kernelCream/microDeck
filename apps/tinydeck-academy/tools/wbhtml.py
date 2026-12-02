@@ -19,7 +19,7 @@ The caller supplies:
   figure(src, w, h, kind) -> int or None   an image id for a figure (None: leave it out)
   words(text) -> int or None               an image id for words the fonts can't draw (None: transliterate)
 """
-import json, re, unicodedata
+import json, re, unicodedata, posixpath
 from urllib.parse import unquote
 import lxml.html
 from unidecode import unidecode
@@ -88,9 +88,10 @@ def foreign(ch):
 
 
 class Page:
-    def __init__(self, title, hooks):
+    def __init__(self, title, hooks, zim=False):
         self.title = title
         self.h = hooks
+        self.zim = zim           # a Kiwix ZIM page: links and pictures relative to the page's own path
         self.lines = []          # finished lines (unicode, ids as private-use chars)
         self.cur = []            # the paragraph being built
         self.prefix = ''         # its line code ('' paragraph)
@@ -174,6 +175,13 @@ class Page:
             pass
         if tex is None:
             tex = el.get('alttext')
+        if tex is None and el.tag == 'math':
+            # no TeX (a ZIM): the MathML itself
+            tail, el.tail = el.tail, None
+            tex = lxml.html.tostring(el, encoding='unicode')
+            el.tail = tail
+            if el.get('display') == 'block':
+                return tex.strip(), True
         if tex is None:
             return None, False
         try:
@@ -195,10 +203,13 @@ class Page:
         except ValueError:
             fw = fh = 0
         name = unquote((img.get('resource') or '').split('File:', 1)[-1]).replace('_', ' ')
+        if self.zim:
+            src = posixpath.normpath(posixpath.join(posixpath.dirname(self.title), unquote(src.split('?', 1)[0])))
+            name = unquote(src.rsplit('/', 1)[-1]).replace('_', ' ')
         iid = self.h['figure'](src, fw, fh, img.get('data-file-type') or '', name) if src else None
         if iid is None:
             return
-        sub = Page(self.title, self.h)
+        sub = Page(self.title, self.h, self.zim)
         if cap is not None:
             sub.inline(cap)
         caption = ''.join(sub.cur)
@@ -239,7 +250,7 @@ class Page:
             return
         if tag in ('h1', 'h2', 'h3', 'h4', 'h5', 'h6'):
             level = int(tag[1])
-            sub = Page(self.title, self.h)
+            sub = Page(self.title, self.h, self.zim)
             sub.inline(el)
             h = re.sub(r'\s+', ' ', ''.join(sub.cur)).strip()
             plain = re.sub(r'[\x02\x03\x0e\x0b\x0c\x05]|\x04....|\x06....', '', h).strip().lower()
@@ -334,6 +345,9 @@ class Page:
             pid = None
             if href.startswith('./') and 'mw:WikiLink' in rel:
                 t = unquote(href[2:].split('#', 1)[0]).replace(' ', '_')
+                pid = self.h['page_id'](t)
+            elif self.zim and href and not re.match(r'(https?:|//|#|mailto:)', href):
+                t = posixpath.normpath(posixpath.join(posixpath.dirname(self.title), unquote(href.split('#', 1)[0]))).replace(' ', '_')
                 pid = self.h['page_id'](t)
             if pid is not None:
                 self.cur.append('\x04' + id_chars(pid))
@@ -449,7 +463,7 @@ class Page:
                 if not isinstance(td.tag, str) or td.tag not in ('td', 'th') or self.dropped(td):
                     continue
                 header = header or td.tag == 'th'
-                sub = Page(self.title, self.h)
+                sub = Page(self.title, self.h, self.zim)
                 # a cell's blocks become one line of text
                 for x in td.iter():
                     if isinstance(x.tag, str) and x.tag in ('p', 'li', 'div', 'dd', 'dt') and x is not td:
@@ -484,16 +498,21 @@ class Page:
             self.emit(('\x16' if h else '\x14') + '\t'.join(c[:300] for c in r))
 
 
-def convert(html, title, hooks):
+def convert(html, title, hooks, zim=False):
     """-> (lines as bytes, stats dict)"""
     try:
         doc = lxml.html.fromstring(html)
     except Exception:
         return [], {}
-    body = doc.find('.//body')
+    body = None
+    if zim:
+        found = doc.xpath('//div[contains(concat(" ", normalize-space(@class), " "), " mw-parser-output ")]')
+        body = found[0] if found else None
+    if body is None:
+        body = doc.find('.//body')
     if body is None:
         body = doc
-    pg = Page(title, hooks)
+    pg = Page(title, hooks, zim)
     for ch in body:
         pg.node(ch)
     pg.flush()

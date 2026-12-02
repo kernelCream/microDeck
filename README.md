@@ -88,6 +88,7 @@ The ESP-IDF projects pull their component-manager dependencies themselves on the
 | Game Boy / Color ROMs | **your own cartridges' dumps** | GBDuo and GBDuo 2. None are included. |
 | Test ROMs (free) | [gb-test-roms](https://github.com/retrio/gb-test-roms) (cpu_instrs), [dmg-acid2](https://github.com/mattcurrie/dmg-acid2), [cgb-acid2](https://github.com/mattcurrie/cgb-acid2), [libbet](https://github.com/pinobatch/libbet), [µCity](https://github.com/AntonioND/ucity), [240p test suite](https://github.com/pinobatch/240p-test-mini). Put them in `data/gbroms/` | `systems/gbduo2/build.sh test` |
 | pokecrystal symbols | `pokecrystal11.sym` from the `symbols` branch of https://github.com/pret/pokecrystal, plus `data/maps/maps.asm` from its master branch | only to draw Pokémon Crystal's maps from **your own ROM** (`systems/gbduo2/tools/crystal/mkmaps.py`) |
+| Kiwix Wikibooks ZIM + Wikibooks SQL tables + MathJax | see `apps/tinydeck-academy/README.md` | the Academy app's course pack (several GB, copied to the card from the PC) |
 | An Etsy developer app | https://www.etsy.com/developers (your own keystring and secret; `apps/tinydeck-etsy/cardputer/tools/etsy_setup.py` logs in) | the Etsy app |
 
 ---
@@ -303,6 +304,7 @@ CYD's touch calibration.
 |---|---|---|
 | Suncoast | `apps/tinydeck-suncoast` | Open coastal city: voxel 3D on the CYD, minimap below; walk or take any car. |
 | Rally | `apps/tinydeck-rally` | Rally racing: 500 Hz physics and sound below, the 3D stage on top. |
+| Academy | `apps/tinydeck-academy` | Free courses offline: every Wikibooks book (~3,000) with figures and formulas; catalogue below, the lesson on top. Needs its pack on the card. |
 | Curbside | `apps/tinydeck-curbside` | Parking with real car physics: the lot from above on the CYD, the parking camera and dash below. |
 | Clump | `apps/tinydeck-clump` | Roll things up into a growing clump. |
 | Flight | `apps/tinydeck-flight` | Cessna 172 flight sim with instruments and missions (built into Home's flash). |

@@ -794,7 +794,7 @@ static void load_state()
                 p.done.push_back((uint8_t)strtol(x, nullptr, 16));
             }
             ST.prog[id] = p;
-            ST.seen_ctr = std::max(ST.seen_ctr, seen);
+            ST.seen_ctr = std::max<uint32_t>(ST.seen_ctr, seen);
         }
     }
     fclose(f);

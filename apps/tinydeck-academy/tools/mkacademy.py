@@ -23,6 +23,37 @@ CACHE = os.path.join(DATA, 'cache')
 MAIN_CACHE = CACHE
 OUT = os.path.join(DATA, 'pack', 'academy')
 HTML_DUMP = os.path.join(DUMP, 'enwikibooks-NS0-20250320-ENTERPRISE-HTML.json.tar.gz')
+ZIM = os.path.join(DATA, 'zim', 'wikibooks_en_all_maxi_2026-10.zim')   # Kiwix: every page rendered, the pictures in it
+_ZIM = {}
+
+
+def zim():
+    """the ZIM, opened once per process"""
+    pid = os.getpid()
+    if _ZIM.get('pid') != pid:
+        from libzim.reader import Archive
+        _ZIM['pid'], _ZIM['a'] = pid, Archive(ZIM)
+    return _ZIM['a']
+
+
+def zim_path(key):
+    ns, t = key
+    return ('Wikijunior:' + t) if ns == 110 else t
+
+
+def zim_bytes(path):
+    try:
+        e = zim().get_entry_by_path(path)
+        if e.is_redirect:
+            e = e.get_redirect_entry()
+        return bytes(e.get_item().content)
+    except Exception:
+        return None
+
+
+def zim_html(key):
+    b = zim_bytes(zim_path(key))
+    return b.decode('utf-8', 'replace') if b else None
 UA = 'TinyDeckAcademy/0.1 (offline reader builder)'
 
 STATUS = [('Featured_books', 5), ('Completed_books', 4), ('Books_nearing_completion', 3),
@@ -126,25 +157,21 @@ def page_key(ns, t):
 
 
 def build_html(S):
-    """the pages' HTML: from the Enterprise dump, the rest (Wikijunior, newer pages) from the API"""
+    """the pages the ZIM has (their HTML is read from it as needed)"""
     want = set()
     for (ns, root), b in S['books'].items():
         for t in b['pages']:
             want.add((ns, t))
-    store = cached('html_dump', lambda: read_dump(want))
-    missing = sorted(want - set(store))
-    log('html: %d from the dump, %d from the API' % (len(store), len(missing)))
-    if '--no-fetch' not in sys.argv:
-        fetch_missing(missing)
-    got = 0
-    for key in missing:
-        path = fetch_path(key)
-        if os.path.exists(path) and os.path.getsize(path):
-            with open(path, 'rb') as f:
-                store[key] = f.read()
-            got += 1
-    log('html: %d of %d fetched pages there' % (got, len(missing)))
-    return store
+    have = {}
+    z = zim()
+    for key in want:
+        try:
+            e = z.get_entry_by_path(zim_path(key))
+            have[key] = True
+        except KeyError:
+            pass
+    log('html: %d of %d pages are in the ZIM' % (len(have), len(want)))
+    return have
 
 
 def read_dump(want):
@@ -219,7 +246,7 @@ W = {}   # the workers' view (set before the pool forks)
 
 
 def conv_page(key):
-    html = zlib.decompress(W['html'][key]).decode('utf-8')
+    html = zim_html(key) or ''
     forms, figs, words = [], [], []
     loc_f, loc_g, loc_w = {}, {}, {}
     base = 1 << 26     # local ids: base + k (patched to the real ids afterwards)
@@ -246,7 +273,7 @@ def conv_page(key):
         return (base * 3) + loc_w[text]
 
     hooks = {'page_id': W['page_id'], 'formula': formula, 'figure': figure, 'words': word}
-    lines, st = wbhtml.convert(html, key[1], hooks)
+    lines, st = wbhtml.convert(html, zim_path(key), hooks, zim=True)
     return key, lines, forms, figs, words
 
 
@@ -266,6 +293,8 @@ def useful_figure(src, w, h, kind, name):
         return False
     if DECOR.search(low) and (w < 200 or h < 120):
         return False
+    if low.endswith(('.svg.png', '.svg.webp')):
+        name = name[:-4]
     return W['fig_uses'].get(name, 0) < 40   # the same picture on many pages: a decoration
 
 
@@ -286,7 +315,6 @@ def build_convert(S, H):
         for name in set(m.group(1).strip().replace('_', ' ') for m in re.finditer(r'\[\[\s*(?:File|Image)\s*:\s*([^|\]]+)', s, re.I)):
             uses[name] += 1
     del T
-    W['html'] = H
     W['page_id'] = lambda t: page_ids.get(t[len('Wikijunior:'):] if t.startswith('Wikijunior:') else t)
     W['fig_uses'] = uses
     formulas, figures, words = {}, {}, {}
@@ -371,7 +399,9 @@ def formula_worker(jobs):
     p = subprocess.Popen(['node', os.path.join(HERE, 'tex2svg.js')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True, bufsize=1)
     out = []
     for i, tex, display in jobs:
-        p.stdin.write(json.dumps({'id': i, 'tex': tex, 'display': display}) + '\n')
+        job = {'id': i, 'display': display}
+        job['mml' if tex.startswith('<math') else 'tex'] = tex
+        p.stdin.write(json.dumps(job) + '\n')
         p.stdin.flush()
         r = json.loads(p.stdout.readline())
         res = None
@@ -461,13 +491,14 @@ def fetch_fig(job):
     return src, False
 
 
-def fig_blob(path):
-    """a downloaded picture -> an IMG_PAL picture (or None)"""
+def fig_blob(data):
+    """a picture's bytes -> an IMG_PAL picture (or None)"""
+    import io
     from PIL import Image
-    if not os.path.getsize(path):
+    if not data:
         return None
     try:
-        im = Image.open(path)
+        im = Image.open(io.BytesIO(data))
         im.load()
     except Exception:
         return None
@@ -490,7 +521,7 @@ def fig_blob(path):
     else:                          # a photograph: 256 colours, dithered
         q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
     pal = q.getpalette()[:3 * 256]
-    n = max(q.getdata()) + 1
+    n = max(q.tobytes()) + 1
     pal565 = b''.join(struct.pack('<H', ((pal[3 * i] >> 3) << 11) | ((pal[3 * i + 1] >> 2) << 5) | (pal[3 * i + 2] >> 3)) for i in range(n))
     comp = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
     z = comp.compress(q.tobytes()) + comp.flush()
@@ -500,30 +531,20 @@ def fig_blob(path):
 def conv_fig(job):
     gid, src = job
     try:
-        return gid, fig_blob(fig_path(src))
+        return gid, fig_blob(zim_bytes(src))
     except Exception:
         return gid, None
 
 
 def build_figures(C):
-    from concurrent.futures import ThreadPoolExecutor
-    figs = C['figures']                   # src -> (id, (src, w, h, kind, name))
-    jobs = [(src, v[1][1]) for src, v in figs.items()]
-    todo = [j for j in jobs if not os.path.exists(fig_path(j[0]))]
-    log('figures: %d, %d to download' % (len(jobs), len(todo)))
-    t0 = time.time()
-    ok = 0
-    with ThreadPoolExecutor(4) as ex:
-        for n, (src, good) in enumerate(ex.map(fetch_fig, todo)):
-            ok += good
-            if (n + 1) % 1000 == 0:
-                log('  downloaded %d / %d (%d ok, %.0f s)' % (n + 1, len(todo), ok, time.time() - t0))
+    figs = C['figures']                   # ZIM path -> (id, (path, w, h, kind, name))
     res = {}
+    t0 = time.time()
     with mp.Pool(max(1, mp.cpu_count() - 1)) as pool:
         for n, (gid, r) in enumerate(pool.imap_unordered(conv_fig, [(v[0], src) for src, v in figs.items()], chunksize=16)):
             res[gid] = r
             if (n + 1) % 5000 == 0:
-                log('  converted %d / %d' % (n + 1, len(figs)))
+                log('  figures: %d / %d (%.0f s)' % (n + 1, len(figs), time.time() - t0))
     log('figures: %d usable of %d' % (sum(1 for r in res.values() if r), len(res)))
     return res
 
@@ -598,35 +619,40 @@ def plain(b):
     return b.decode('cp1252', 'replace')
 
 
-def toc_of(book, pages, html):
-    """the chapters in the order the book's front page (or its contents page) lists them: [(title, link text)]"""
-    import lxml.html
+def toc_of(book, pages):
+    """the chapters in the order the book's front page (or its contents page) lists them: [(title, link text, depth)]"""
+    import lxml.html, posixpath
     from urllib.parse import unquote
     ns, root = book
     have = set(pages)
 
     def links(key):
-        if key not in html:
+        html = zim_html(key)
+        if not html:
             return []
         try:
-            doc = lxml.html.fromstring(zlib.decompress(html[key]).decode('utf-8'))
+            doc = lxml.html.fromstring(html)
         except Exception:
             return []
+        found = doc.xpath('//div[contains(concat(" ", normalize-space(@class), " "), " mw-parser-output ")]')
+        doc = found[0] if found else doc
+        base = posixpath.dirname(zim_path(key))
         out = []
         for a in doc.iter('a'):
             href = a.get('href') or ''
-            if not href.startswith('./') or 'mw:WikiLink' not in (a.get('rel') or ''):
+            if not href or re.match(r'(https?:|//|#|mailto:)', href):
                 continue
-            t = unquote(href[2:].split('#', 1)[0]).replace(' ', '_')
+            t = posixpath.normpath(posixpath.join(base, unquote(href.split('#', 1)[0]))).replace(' ', '_')
             if t.startswith('Wikijunior:'):
                 t = t[len('Wikijunior:'):]
             if t in have and t != root:
-                out.append((t, re.sub(r'\s+', ' ', a.text_content()).strip()))
+                depth = sum(1 for x in a.iterancestors() if x.tag in ('li', 'dd'))
+                out.append((t, re.sub(r'\s+', ' ', a.text_content()).strip(), depth))
         return out
     first = links(book)
     # a front page that just points at a contents page: that page's list
     if len(first) < 4:
-        for t, _ in first:
+        for t, _, _ in first:
             if re.search(r'(contents|table_of_contents|toc|chapters|index)$', t, re.I):
                 more = links((ns, t))
                 if len(more) > len(first):
@@ -634,15 +660,18 @@ def toc_of(book, pages, html):
                 break
     # each chapter once, in the order first listed, named by the most telling text that points at it
     texts = collections.defaultdict(list)
+    depth = {}
     order = []
-    for t, label in first:
+    for t, label, d in first:
         if t not in texts:
             order.append(t)
+            depth[t] = d
         texts[t].append(label)
+    base = min(depth.values()) if depth else 0
     out = []
     for t in order:
         good = [x for x in texts[t] if len(re.findall(r'[A-Za-z]', x)) >= 3 and x.lower() not in GENERIC and len(x) <= 90]
-        out.append((t, max(good, key=len) if good else ''))
+        out.append((t, max(good, key=len) if good else '', min(3, depth[t] - base)))
     return out
 
 
@@ -659,9 +688,16 @@ def build_pack(S, C, F, G, Wd, out_dir):
     keys = C['keys']
     pages = C['pages']
     key_index = {k: i for i, k in enumerate(keys)}
-    H = cached('html', lambda: None) if not SAMPLE else SAMPLE_H
     # ---- the pictures that made it, numbered 0..
-    tex_of = {i: tex for (tex, disp), i in C['formulas'].items()}
+    def as_text(src):
+        if not src.startswith('<math'):
+            return src
+        try:
+            import lxml.html
+            return re.sub(r'\s+', ' ', lxml.html.fromstring(src).text_content()).strip()
+        except Exception:
+            return '?'
+    tex_of = {i: as_text(tex) for (tex, disp), i in C['formulas'].items()}
     disp_of = {i: disp for (tex, disp), i in C['formulas'].items()}
     word_of = {i: t for t, i in C['words'].items()}
     remap = {}
@@ -712,25 +748,24 @@ def build_pack(S, C, F, G, Wd, out_dir):
     for bi, b in enumerate(books):
         info = S['books'][b]
         bp = [t for t in info['pages'] if (b[0], t) in key_index]
-        order = [(t, l) for t, l in toc_of(b, bp, H) if not META_PAGE.search(t)]
-        listed = [t for t, _ in order]
+        order = [(t, l, d) for t, l, d in toc_of(b, bp) if not META_PAGE.search(t)]
+        listed = [t for t, _, _ in order]
         rest = sorted(t for t in bp if t != b[1] and t not in set(listed) and not META_PAGE.search(t))
         chapters = []
         if (b[0], b[1]) in key_index:
-            chapters.append((b[1], 'Overview'))
-        for t, label in order:
-            chapters.append((t, label or nice(t.split('/')[-1])))
+            chapters.append((b[1], 'Overview', 0))
+        for t, label, d in order:
+            chapters.append((t, label or nice(t.split('/')[-1]), d))
         for t in rest:
-            chapters.append((t, nice(t.split('/')[-1])))
+            chapters.append((t, nice(t.split('/')[-1]), 0))
         recs = []
-        for ci, (t, label) in enumerate(chapters):
+        for ci, (t, label, dlev) in enumerate(chapters):
             k = key_index[(b[0], t)]
             page_book[k] = bi
             page_ch[k] = ci
             label = re.sub(r'\s+', ' ', label)[:120] or nice(t)
             page_title[k] = label
-            level = 0 if ci == 0 else max(0, t.count('/') - 1)
-            recs.append((k, min(level, 4), label))
+            recs.append((k, dlev, label))
         # the description: the front page's first real paragraph
         desc = ''
         for line in pages.get((b[0], b[1]), []):
@@ -847,11 +882,10 @@ def build_pack(S, C, F, G, Wd, out_dir):
 
 # ==================================================================== main
 SAMPLE = '--sample' in sys.argv
-SAMPLE_H = None
 SAMPLE_BOOKS = ['Calculus', 'Human_Physiology', 'Python_Programming', 'Spanish', 'Japanese', 'Cookbook', 'Linear_Algebra',
-                'Organic_Chemistry', 'Chess', 'First_Aid', 'Survival_Skills', 'Basic_Physics_of_Nuclear_Medicine', 'Wilderness_First_Aid']
+                'Organic_Chemistry', 'Chess', 'First_Aid', 'Survival_Skills', 'Basic_Physics_of_Nuclear_Medicine', 'Wilderness_First_Aid', 'Solar_System', 'Human_Anatomy', 'Botany']
 def main():
-    global CACHE, SAMPLE_H
+    global CACHE
     stages = [a for a in sys.argv[1:] if not a.startswith('--')] or ['struct', 'html', 'convert', 'formulas', 'figures', 'words', 'pack']
     os.makedirs(CACHE, exist_ok=True)
     S = cached('struct', build_struct)
@@ -859,24 +893,17 @@ def main():
         return
     out_dir = OUT
     if SAMPLE:
-        full_html = os.path.join(CACHE, 'html_dump.pkl')
         CACHE = os.path.join(CACHE, 'sample')
         os.makedirs(CACHE, exist_ok=True)
         keep = {b: v for b, v in S['books'].items() if b[1] in SAMPLE_BOOKS}
-        subj = {}
-        for c, d in S['subjects'].items():
-            subj[c] = dict(d, books=[b for b in d['books'] if b in keep])
+        subj = {c: dict(d, books=[b for b in d['books'] if b in keep]) for c, d in S['subjects'].items()}
         S = {'books': keep, 'subjects': subj}
-        want = {(b[0], t) for b, v in keep.items() for t in v['pages']}
-        with open(full_html, 'rb') as f:
-            H = {k: v for k, v in pickle.load(f).items() if k in want}
-        SAMPLE_H = H
         out_dir = os.path.join(DATA, 'pack-sample', 'academy')
-        log('sample: %d books, %d pages' % (len(keep), len(H)))
-    else:
-        H = cached('html', lambda: build_html(S))
-        if stages == ['html']:
-            return
+    H = cached('html', lambda: build_html(S))
+    if stages == ['html']:
+        return
+    # only what the ZIM has
+    S = {'books': {b: dict(v, pages=[t for t in v['pages'] if (b[0], t) in H]) for b, v in S['books'].items()}, 'subjects': S['subjects']}
     C = cached('convert', lambda: build_convert(S, H))
     if stages == ['convert']:
         return
