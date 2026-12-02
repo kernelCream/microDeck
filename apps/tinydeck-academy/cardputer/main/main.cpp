@@ -1,0 +1,166 @@
+// TinyDeck Wiki, the Cardputer: Wikipedia offline. This screen finds things (search, topics,
+// history); the CYD shows the article. The work is in shared/wiki.cpp and shared/wdata.cpp; here
+// are the board, the link and the tasks.
+#include "board.h"
+#include "hw.h"
+#include "kbd.h"
+#include "lcd.h"
+#include "gfx.h"
+#include "sdcard.h"
+#include "wiki.h"
+#include "esp_random.h"
+#include "wr.h"
+#include "tdk_return.h"
+#include "driver/uart.h"
+#include "driver/gpio.h"
+#include "nvs_flash.h"
+#include "esp_timer.h"
+#include "esp_ota_ops.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "freertos/queue.h"
+#include <sys/stat.h>
+
+static const char *TAG = "wiki";
+static const uart_port_t PORT = UART_NUM_1;
+
+// ---------------------------------------------------------------- the link to the CYD
+static SemaphoreHandle_t s_tx;
+struct Touch { uint8_t state; int16_t x, y; };
+static QueueHandle_t s_touch;
+static volatile bool s_hello = true, s_need;
+static void rx_task(void *)
+{
+    static wr_parser_t ps;
+    uint8_t rx[64];
+    for (;;) {
+        int n = uart_read_bytes(PORT, rx, 1, pdMS_TO_TICKS(30));
+        if (n > 0) {
+            size_t more = 0;
+            uart_get_buffered_data_len(PORT, &more);
+            if (more) n += uart_read_bytes(PORT, rx + 1, more < sizeof rx - 1 ? more : sizeof rx - 1, 0);
+        }
+        for (int i = 0; i < n; i++) {
+            uint8_t type;
+            const uint8_t *p;
+            int len;
+            if (!wr_feed(&ps, rx[i], &type, &p, &len)) continue;
+            if (type == W_HELLO) s_hello = true;
+            else if (type == W_NEED) s_need = true;
+            else if (type == W_TOUCH && len >= 5) {
+                Touch t = {p[0], (int16_t)(p[1] | p[2] << 8), (int16_t)(p[3] | p[4] << 8)};
+                xQueueSend(s_touch, &t, 0);
+            }
+        }
+    }
+}
+static void link_start()
+{
+    s_tx = xSemaphoreCreateMutex();
+    s_touch = xQueueCreate(32, sizeof(Touch));
+    uart_config_t cfg = {};
+    cfg.baud_rate = WR_BAUD;
+    cfg.data_bits = UART_DATA_8_BITS;
+    cfg.parity = UART_PARITY_DISABLE;
+    cfg.stop_bits = UART_STOP_BITS_1;
+    cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    cfg.source_clk = UART_SCLK_DEFAULT;
+    uart_driver_install(PORT, 1024, 4096, 0, nullptr, 0);   // (a small send buffer: the RAM is the articles')
+    uart_param_config(PORT, &cfg);
+    uart_set_pin(PORT, PIN_CYD_TX, PIN_CYD_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    gpio_set_pull_mode((gpio_num_t)PIN_CYD_RX, GPIO_PULLUP_ONLY);
+    xTaskCreatePinnedToCore(rx_task, "wrrx", 4096, nullptr, 11, nullptr, 0);
+}
+
+namespace plat {
+void send(uint8_t type, const void *p, int n)
+{
+    static uint8_t buf[WR_MAXPAY + 8];
+    if (n > WR_MAXPAY) return;
+    xSemaphoreTake(s_tx, portMAX_DELAY);
+    int len = wr_frame(buf, type, p, n);
+    uart_write_bytes(PORT, buf, len);
+    xSemaphoreGive(s_tx);
+}
+uint32_t ms() { return hw::millis(); }
+uint32_t random32() { return esp_random(); }
+void brightness(int pct) { lcd::brightness(pct); }
+void go_home()
+{
+    tdk_go_home();
+    // flashed on its own: nowhere to go, start again
+    esp_restart();
+}
+const char *root() { return SD_MOUNT; }
+size_t free_ram() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
+void present()
+{
+    // a long piece of work (Ask) shows how far it is, and the watchdog sees the task alive
+    wiki::draw();
+    gfx::push();
+    vTaskDelay(1);
+}
+}
+
+// ---------------------------------------------------------------- the tasks
+static void input_task(void *)
+{
+    for (;;) {
+        kbd::poll();
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+static void ui_task(void *)
+{
+    uint32_t drawn = 0;
+    for (;;) {
+        kbd::Event e;
+        // keys first, a few at a time
+        for (int k = 0; k < 8 && kbd::next_event(&e, k == 0 ? 10 : 0); k++) wiki::key(e);
+        Touch t;
+        while (xQueueReceive(s_touch, &t, 0) == pdTRUE) wiki::touch(t.state, t.x, t.y);
+        if (s_hello) { s_hello = false; wiki::cyd_hello(); }
+        if (s_need) { s_need = false; wiki::cyd_need(); }
+        if (tdk_home_req == 1) { wiki::before_home(); tdk_home_req = 2; }
+        wiki::tick();
+        uint32_t now = hw::millis();
+        if (wiki::screen_dirty() && now - drawn > 25) {
+            wiki::draw();
+            gfx::push();
+            drawn = now;
+        }
+    }
+}
+
+extern "C" void app_main()
+{
+    tdk_return_start();
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
+    hw::init();
+    lcd::init();
+    kbd::init();
+    gfx::init();
+    gfx::clear(gfx::rgb(0xFFFFFF));
+#ifdef ASK_APP
+    gfx::text(108, 60, "Ask", gfx::rgb(0x202122), gfx::R);
+    gfx::text(109, 60, "Ask", gfx::rgb(0x202122), gfx::R);
+#else
+    gfx::text(84, 60, "Wikipedia", gfx::rgb(0x202122), gfx::R);
+    gfx::text(85, 60, "Wikipedia", gfx::rgb(0x202122), gfx::R);
+#endif
+    gfx::text(70, 78, "opening the SD card...", gfx::rgb(0x72777D), gfx::T);
+    gfx::push();
+    lcd::brightness(80);
+    link_start();
+    sdcard::mount();
+    if (sdcard::mounted()) mkdir(SD_MOUNT "/wiki", 0775);
+    wiki::init();
+    esp_ota_mark_app_valid_cancel_rollback();
+    ESP_LOGI(TAG, "Wiki: %u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    xTaskCreatePinnedToCore(input_task, "input", 3072, nullptr, 9, nullptr, 1);
+    xTaskCreatePinnedToCore(ui_task, "ui", 28672, nullptr, 7, nullptr, 1);
+}
