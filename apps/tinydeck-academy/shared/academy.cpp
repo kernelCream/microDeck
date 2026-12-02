@@ -720,8 +720,8 @@ static void sync_cyd()
 // the pictures the CYD asked for, a piece at a time
 static void send_pictures()
 {
-    int budget = 3;   // a few each turn: the keys stay quick
-    while (!ST.pic_queue.empty() && budget-- > 0) {
+    int budget = 24 * 1024;   // about 0.15 s of the link each turn: the keys stay quick
+    while (!ST.pic_queue.empty() && budget > 0) {
         uint32_t id = ST.pic_queue.front();
         ST.pic_queue.erase(ST.pic_queue.begin());
         static uint8_t buf[12 + 1024];
@@ -731,6 +731,7 @@ static void send_pictures()
             memcpy(buf + 8, &off, 4);
             memcpy(buf + 12, p, n);
             plat::send(W_IMG_DATA, buf, (int)(12 + n));
+            budget -= (int)n;
             return true;
         });
         if (!ok) {
@@ -1568,6 +1569,7 @@ void key(const Event &e)
             if (up(e)) { move_sel(n, -1); return; }
             if (down(e)) { move_sel(n, 1); return; }
             if (e.key == K_ENTER) { open_selected(); return; }
+            if (e.ch && isalnum((unsigned char)e.ch) && !e.ctrl && !e.alt && !e.fn) { s_featured_screen = false; start_search(e.ch); return; }
             if (!s_featured_screen && e.fn && e.key == K_BS) {
                 std::vector<int> l = mine();
                 if (ST.sel < (int)l.size()) {

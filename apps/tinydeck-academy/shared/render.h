@@ -21,4 +21,5 @@ bool img_add(uint32_t id, const uint8_t *blob, int n);   // a whole picture as w
 void img_fail(uint32_t id);                              // there is none: a grey box from now on
 int img_missing(uint32_t *out, int max);                 // pictures the list shows that the cache lacks
 bool img_shown(uint32_t id);                             // the current list shows it
+void img_trim(int bytes);                                // drop the least recently drawn until bytes more would fit
 }

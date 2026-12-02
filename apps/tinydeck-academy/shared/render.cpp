@@ -144,6 +144,16 @@ static Img *img_slot(int need)
         img_drop(s_img[oldest]);
     }
 }
+void img_trim(int bytes)
+{
+    while (s_img_total + bytes > s_img_budget) {
+        int oldest = -1;
+        for (int i = 0; i < NIMG; i++)
+            if (s_img[i].mem && (oldest < 0 || s_img[i].used < s_img[oldest].used)) oldest = i;
+        if (oldest < 0) return;
+        img_drop(s_img[oldest]);
+    }
+}
 void img_fail(uint32_t id)
 {
     if (img_find(id)) return;

@@ -99,6 +99,10 @@ static void img_piece(const uint8_t *p, int len)
         if (off != 0) return;
         free(s_in.buf);
         s_in.buf = (uint8_t *)malloc(total);
+        if (!s_in.buf) {   // room: the pictures drawn longest ago go
+            rnd::img_trim((int)total + 16 * 1024);
+            s_in.buf = (uint8_t *)malloc(total);
+        }
         s_in.id = id;
         s_in.total = total;
         s_in.got = 0;
