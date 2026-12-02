@@ -111,7 +111,19 @@ static void startWifiScan() {
     app.scanning = true;
     app.nets.clear();
     ui::render();
-    int n = WiFi.scanNetworks();
+    // A scan can't run while the radio keeps trying to join the saved network (it fails with
+    // WIFI_SCAN_FAILED, which looked like "no networks"): stop trying first, scan, then let it go on.
+    WiFi.setAutoReconnect(false);
+    if (WiFi.getMode() != WIFI_STA && WiFi.getMode() != WIFI_AP_STA) WiFi.mode(WIFI_STA);
+    WiFi.disconnect(false, false);
+    delay(150);
+    int n = WIFI_SCAN_FAILED;
+    for (int attempt = 0; attempt < 3 && n < 0; attempt++) {
+        WiFi.scanDelete();
+        n = WiFi.scanNetworks(false, true);
+        Serial.printf("[wifi] scan %d: %d networks\n", attempt + 1, n);
+        if (n < 0) { WiFi.disconnect(false, false); delay(400); }
+    }
     for (int i = 0; i < n; i++) {
         String ssid = WiFi.SSID(i);
         if (!ssid.length()) continue;
@@ -121,6 +133,7 @@ static void startWifiScan() {
         if (!dup) app.nets.push_back({ssid, WiFi.RSSI(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN});
     }
     WiFi.scanDelete();
+    WiFi.setAutoReconnect(true);
     std::sort(app.nets.begin(), app.nets.end(), [](const WifiNet& a, const WifiNet& b) { return a.rssi > b.rssi; });
     app.scanning = false;
     app.wifiSel = app.wifiTop = 0;
@@ -201,6 +214,7 @@ static void syncNow() {
         return;
     }
     if (!timeIsSet()) waitForTime(5000);  // TLS certificate checks need the real time
+    data::checkPayoutsNow();               // payouts too, not just on their half-hourly round
     app.syncing = true;
     ui::render();
 

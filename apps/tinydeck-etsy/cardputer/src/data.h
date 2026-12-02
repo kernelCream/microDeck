@@ -17,6 +17,7 @@ void forceFullResync();  // next syncShipped rebuilds everything
 bool backgroundStep();
 void rescanPayouts();
 void refreshAccount();  // re-read balance, pending payments and order counts now
+void checkPayoutsNow();  // look for new payouts on the next background step (not in 30 minutes)
 void updatePending();   // recompute pending after the open-order list changes
 
 // Full order for a row of the shipped list (SD cache, else fetched from Etsy).

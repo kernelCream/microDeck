@@ -420,6 +420,7 @@ static bool ledgerStep() {
     std::vector<Payout> got;
     int scanned = 0;
     etsy::LedgerLatest latest;
+    Serial.printf("ledger: reading %s..%s (caught up %d)\n", fmtDate(from).c_str(), fmtDate(to).c_str(), (int)app.ledgerCaughtUp);
     if (!etsy::fetchPayouts(from, to, got, scanned, err, &latest)) {
         app.ledgerStatus = "Payouts: " + err;
         Serial.println("ledger: " + err);
@@ -441,9 +442,8 @@ static bool ledgerStep() {
     app.ledgerStatus = app.ledgerCaughtUp ? "" : "Reading history: " + monthYear(ledgerDone);
     app.loaded[TAB_PAYOUTS] = true;
     ledgerNextMs = millis() + (app.ledgerCaughtUp ? LEDGER_IDLE_MS : 1500);
-    if (scanned || added)
-        Serial.printf("ledger %s..%s: %d entries, %d payouts added\n", fmtDate(from).c_str(), fmtDate(to).c_str(),
-                      scanned, added);
+    Serial.printf("ledger %s..%s: %d entries, %d payouts found, %d added\n", fmtDate(from).c_str(), fmtDate(to).c_str(),
+                  scanned, (int)got.size(), added);
     return true;
 }
 
@@ -568,6 +568,8 @@ void refreshAccount() {
     updatePending();
     if (app.ledgerCaughtUp) ledgerNextMs = millis();
 }
+
+void checkPayoutsNow() { ledgerNextMs = millis(); }
 
 void rescanPayouts() {
     app.payouts.clear();
