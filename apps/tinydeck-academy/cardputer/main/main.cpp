@@ -1,13 +1,13 @@
-// TinyDeck Wiki, the Cardputer: Wikipedia offline. This screen finds things (search, topics,
-// history); the CYD shows the article. The work is in shared/wiki.cpp and shared/wdata.cpp; here
-// are the board, the link and the tasks.
+// TinyDeck Academy, the Cardputer: free courses offline. This screen finds them (subjects, search,
+// your courses); the CYD shows the lesson. The work is in shared/academy.cpp and shared/adata.cpp;
+// here are the board, the link and the tasks.
 #include "board.h"
 #include "hw.h"
 #include "kbd.h"
 #include "lcd.h"
 #include "gfx.h"
 #include "sdcard.h"
-#include "wiki.h"
+#include "academy.h"
 #include "esp_random.h"
 #include "wr.h"
 #include "tdk_return.h"
@@ -23,8 +23,9 @@
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
 #include <sys/stat.h>
+#include <string.h>
 
-static const char *TAG = "wiki";
+static const char *TAG = "academy";
 static const uart_port_t PORT = UART_NUM_1;
 
 // ---------------------------------------------------------------- the link to the CYD
@@ -32,6 +33,10 @@ static SemaphoreHandle_t s_tx;
 struct Touch { uint8_t state; int16_t x, y; };
 static QueueHandle_t s_touch;
 static volatile bool s_hello = true, s_need;
+// pictures the CYD asked for (the receiving task fills it, the UI task empties it)
+static uint32_t s_pics[16];
+static volatile int s_pics_n;
+static portMUX_TYPE s_pics_mux = portMUX_INITIALIZER_UNLOCKED;
 static void rx_task(void *)
 {
     static wr_parser_t ps;
@@ -50,6 +55,11 @@ static void rx_task(void *)
             if (!wr_feed(&ps, rx[i], &type, &p, &len)) continue;
             if (type == W_HELLO) s_hello = true;
             else if (type == W_NEED) s_need = true;
+            else if (type == W_IMG_NEED) {
+                portENTER_CRITICAL(&s_pics_mux);
+                for (int k = 0; k + 4 <= len && s_pics_n < 16; k += 4) memcpy(&s_pics[s_pics_n++], p + k, 4);
+                portEXIT_CRITICAL(&s_pics_mux);
+            }
             else if (type == W_TOUCH && len >= 5) {
                 Touch t = {p[0], (int16_t)(p[1] | p[2] << 8), (int16_t)(p[3] | p[4] << 8)};
                 xQueueSend(s_touch, &t, 0);
@@ -98,8 +108,8 @@ const char *root() { return SD_MOUNT; }
 size_t free_ram() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
 void present()
 {
-    // a long piece of work (Ask) shows how far it is, and the watchdog sees the task alive
-    wiki::draw();
+    // a long piece of work shows how far it is, and the watchdog sees the task alive
+    academy::draw();
     gfx::push();
     vTaskDelay(1);
 }
@@ -119,16 +129,25 @@ static void ui_task(void *)
     for (;;) {
         kbd::Event e;
         // keys first, a few at a time
-        for (int k = 0; k < 8 && kbd::next_event(&e, k == 0 ? 10 : 0); k++) wiki::key(e);
+        for (int k = 0; k < 8 && kbd::next_event(&e, k == 0 ? 10 : 0); k++) academy::key(e);
         Touch t;
-        while (xQueueReceive(s_touch, &t, 0) == pdTRUE) wiki::touch(t.state, t.x, t.y);
-        if (s_hello) { s_hello = false; wiki::cyd_hello(); }
-        if (s_need) { s_need = false; wiki::cyd_need(); }
-        if (tdk_home_req == 1) { wiki::before_home(); tdk_home_req = 2; }
-        wiki::tick();
+        while (xQueueReceive(s_touch, &t, 0) == pdTRUE) academy::touch(t.state, t.x, t.y);
+        if (s_hello) { s_hello = false; academy::cyd_hello(); }
+        if (s_need) { s_need = false; academy::cyd_need(); }
+        if (s_pics_n) {
+            uint32_t ids[16];
+            portENTER_CRITICAL(&s_pics_mux);
+            int n = s_pics_n;
+            memcpy(ids, s_pics, n * 4);
+            s_pics_n = 0;
+            portEXIT_CRITICAL(&s_pics_mux);
+            academy::cyd_pictures(ids, n);
+        }
+        if (tdk_home_req == 1) { academy::before_home(); tdk_home_req = 2; }
+        academy::tick();
         uint32_t now = hw::millis();
-        if (wiki::screen_dirty() && now - drawn > 25) {
-            wiki::draw();
+        if (academy::screen_dirty() && now - drawn > 25) {
+            academy::draw();
             gfx::push();
             drawn = now;
         }
@@ -145,22 +164,16 @@ extern "C" void app_main()
     kbd::init();
     gfx::init();
     gfx::clear(gfx::rgb(0xFFFFFF));
-#ifdef ASK_APP
-    gfx::text(108, 60, "Ask", gfx::rgb(0x202122), gfx::R);
-    gfx::text(109, 60, "Ask", gfx::rgb(0x202122), gfx::R);
-#else
-    gfx::text(84, 60, "Wikipedia", gfx::rgb(0x202122), gfx::R);
-    gfx::text(85, 60, "Wikipedia", gfx::rgb(0x202122), gfx::R);
-#endif
+    gfx::text(88, 60, "Academy", gfx::rgb(0x24292E), gfx::R);
+    gfx::text(89, 60, "Academy", gfx::rgb(0x24292E), gfx::R);
     gfx::text(70, 78, "opening the SD card...", gfx::rgb(0x72777D), gfx::T);
     gfx::push();
     lcd::brightness(80);
     link_start();
     sdcard::mount();
-    if (sdcard::mounted()) mkdir(SD_MOUNT "/wiki", 0775);
-    wiki::init();
+    academy::init();
     esp_ota_mark_app_valid_cancel_rollback();
-    ESP_LOGI(TAG, "Wiki: %u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    ESP_LOGI(TAG, "Academy: %u KB free", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
     xTaskCreatePinnedToCore(input_task, "input", 3072, nullptr, 9, nullptr, 1);
     xTaskCreatePinnedToCore(ui_task, "ui", 28672, nullptr, 7, nullptr, 1);
 }

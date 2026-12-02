@@ -1,6 +1,7 @@
-// TinyDeck Wiki, the CYD: the page. The Cardputer sends a display list (rectangles and runs of
-// text in the Liberation fonts, already laid out) and the cursor; this side draws them with the
-// outline fonts, redraws only the bands that changed, blinks the cursor and sends back touches.
+// TinyDeck Academy, the CYD: the page. The Cardputer sends a display list (rectangles, runs of text
+// in the Liberation fonts and pictures, already laid out) and the cursor; this side draws them with
+// the outline fonts, asks for the pictures it hasn't got, redraws only the bands that changed and
+// sends back touches.
 #include "ili9341.h"
 #include "wr.h"
 #include "render.h"
@@ -82,6 +83,60 @@ static struct { int x, y, w, h; uint16_t c; bool on; } s_cur, s_cur_drawn;
 static bool s_new_list, s_cur_changed;
 static uint32_t s_frames_in, s_heard_at;
 
+// a picture arriving in pieces
+static struct { uint32_t id, total, got; uint8_t *buf; } s_in;
+static bool s_img_arrived;
+static struct { uint32_t id, at; } s_asked[16];
+static inline uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static void img_piece(const uint8_t *p, int len)
+{
+    if (len < 12) return;
+    uint32_t id = rd32(p), total = rd32(p + 4), off = rd32(p + 8);
+    for (auto &a : s_asked) if (a.id == id) a.at = ms();   // it's coming: no need to ask again yet
+    if (total == 0) { rnd::img_fail(id); s_img_arrived = true; return; }
+    if (total > 96 * 1024) return;
+    if (off == 0 || s_in.id != id || s_in.total != total) {
+        if (off != 0) return;
+        free(s_in.buf);
+        s_in.buf = (uint8_t *)malloc(total);
+        s_in.id = id;
+        s_in.total = total;
+        s_in.got = 0;
+        if (!s_in.buf) { s_in.id = 0; return; }
+    }
+    if (off != s_in.got || off + (len - 12) > total) return;   // a piece went missing: asked again later
+    memcpy(s_in.buf + off, p + 12, len - 12);
+    s_in.got += len - 12;
+    if (s_in.got == total) {
+        rnd::img_add(id, s_in.buf, (int)total);
+        free(s_in.buf);
+        s_in = {};
+        for (auto &a : s_asked) if (a.id == id) a = {};
+        s_img_arrived = true;
+    }
+}
+// the pictures on the page that aren't here: ask (again after 2 s)
+static void ask_pictures()
+{
+    uint32_t miss[16];
+    int n = rnd::img_missing(miss, 16);
+    uint8_t m[24];
+    int k = 0;
+    uint32_t now = ms();
+    for (int i = 0; i < n && k < 6; i++) {
+        int slot = -1, empty = -1;
+        for (int j = 0; j < 16; j++) {
+            if (s_asked[j].id == miss[i]) slot = j;
+            else if (!s_asked[j].id && empty < 0) empty = j;
+        }
+        if (slot >= 0 && now - s_asked[slot].at < 2000) continue;
+        if (slot < 0) slot = empty >= 0 ? empty : (int)(now % 16);
+        s_asked[slot] = {miss[i], now};
+        memcpy(m + 4 * k++, &miss[i], 4);
+    }
+    if (k) send(W_IMG_NEED, m, 4 * k);
+}
+
 static void on_frame(uint8_t type, const uint8_t *p, int len)
 {
     s_frames_in++;
@@ -124,6 +179,9 @@ static void on_frame(uint8_t type, const uint8_t *p, int len)
             break;
         case W_BRIGHT:
             if (len >= 1) lcd::backlight(p[0] * 100 / 255);
+            break;
+        case W_IMG_DATA:
+            img_piece(p, len);
             break;
     }
 }
@@ -246,11 +304,7 @@ static void mark_cursor(bool *which, int y, int h)
 static void splash()
 {
     // a white page with the name, until the Cardputer speaks
-#ifdef ASK_APP
-    static const uint8_t T[] = "Ask";
-#else
-    static const uint8_t T[] = "Wikipedia";
-#endif
+    static const uint8_t T[] = "Academy";
     const int TN = (int)sizeof T - 1;
     uint8_t list[64];
     int n = 0;
@@ -301,7 +355,10 @@ extern "C" void app_main()
     s_pend = (uint8_t *)heap_caps_malloc(WR_LIST_MAX, MALLOC_CAP_8BIT);
     const uint8_t *fonts[12] = {serif0_start, serif1_start, serif2_start, serif3_start, sans0_start, sans1_start,
                                 sans2_start, sans3_start, mono0_start, mono1_start, mono2_start, mono3_start};
-    bool ok = s_band[0] && s_band[1] && s_band[2] && s_show && s_pend && rnd::init(fonts, 40 * 1024);
+    bool ok = s_band[0] && s_band[1] && s_band[2] && s_show && s_pend && rnd::init(fonts, 36 * 1024);
+    // the pictures get what's left, less room for one arriving and for the link
+    int spare = (int)heap_caps_get_free_size(MALLOC_CAP_8BIT) - 48 * 1024;
+    rnd::img_budget(spare < 32 * 1024 ? 32 * 1024 : spare > 120 * 1024 ? 120 * 1024 : spare);
     if (!ok) {
         lcd::fill(0x00F8);
         for (;;) vTaskDelay(1000);
@@ -325,11 +382,15 @@ extern "C" void app_main()
             xSemaphoreGive(s_tx);
         }
         if (now - s_heard_at > 1500 && now - hello_at > 1000) { hello_at = now; send(W_HELLO, nullptr, 0); }
+        static uint32_t ask_at;
+        if (now - ask_at > 1000) { ask_at = now; rnd::set_list(s_show, s_show_n, s_bg); ask_pictures(); }
         bool which[rnd::NBANDS] = {};
         bool any = false;
-        if (s_new_list) {
+        if (s_new_list || s_img_arrived) {
             s_new_list = false;
+            s_img_arrived = false;
             rnd::set_list(s_show, s_show_n, s_bg);
+            ask_pictures();
             uint32_t h[rnd::NBANDS];
             rnd::hashes(h);
             for (int k = 0; k < rnd::NBANDS; k++) if (h[k] != s_hash[k]) { which[k] = true; s_hash[k] = h[k]; any = true; }

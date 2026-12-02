@@ -41,6 +41,13 @@ struct Out {
         if (!clip(x, y, w, h)) return;
         u8(IT_SHADE); i16(x); i16(y); i16(w); i16(h); u16(rgb565(c)); u8(a);
     }
+    void image(int x, int y, int w, int h, uint32_t id, uint32_t ink)
+    {
+        if (full() || y > WR_H || y + h < 0 || x > WR_W || x + w < 0) return;
+        u8(IT_IMAGE); i16(x); i16(y); i16(w); i16(h);
+        b.push_back((uint8_t)id); b.push_back((uint8_t)(id >> 8)); b.push_back((uint8_t)(id >> 16)); b.push_back((uint8_t)(id >> 24));
+        u16(rgb565(ink));
+    }
     void dash(int x, int y, int w, uint32_t c) { if (y < 0 || y > WR_H) return; u8(IT_DASH); i16(x); i16(y); i16(w); u16(rgb565(c)); }
     void wave(int x, int y, int w, uint32_t c) { if (y < 0 || y > WR_H + 2) return; u8(IT_WAVE); i16(x); i16(y); i16(w); u16(rgb565(c)); }
     void text(float x, int by, int face, float size_px, uint32_t c, uint8_t flags, float wsp, const char *s, int n)
@@ -75,6 +82,11 @@ void view_layout(Doc &d, View &v)
     v.z = v.zoom / 100.0f * Z100;
     v.top = view_top(v);
     int wrap = (int)((VIEW_W - 2 * PADX) / v.z);
+    if (lay::obj_z != v.z) {   // the pictures keep their pixels: in twips they change with the zoom
+        lay::obj_z = v.z;
+        for (auto &q : d.P) if (!q.objs.empty()) q.drop_layout();
+        d.F.wrap = -1;
+    }
     lay::run(d, v.web, wrap);
     if (v.web) v.doc_h = PADY * 2 + d.F.web_h * v.z;
     else v.doc_h = GAP + d.F.pages * (d.page.h * v.z + GAP);
@@ -255,9 +267,9 @@ static void draw_line(const Doc &d, View &v, Out &o, int p, int li, const Extras
                 f = d.char_fmt(q, attr);
                 cur = {i, i, x, x, attr, f};
             }
-            bool special = c == '\t' || c == 1 || c == 2;
+            bool special = c == '\t' || c == 1 || c == 2 || c == OBJ_CHAR;
             if (special && cur.b > cur.a) { segs.push_back(cur); cur = {i, i, x, x, attr, f}; }
-            float a = lay::advance(pf, c, f, x) + (c == ' ' ? ln.extra : 0);
+            float a = (c == OBJ_CHAR ? lay::obj_w(q, i) : lay::advance(pf, c, f, x)) + (c == ' ' ? ln.extra : 0);
             x += a;
             cur.b = i + 1;
             cur.x1 = x;
@@ -298,6 +310,11 @@ static void draw_line(const Doc &d, View &v, Out &o, int p, int li, const Extras
     for (auto &s : segs) {
         uint8_t c0 = q.t[s.a];
         if (c0 == '\t') continue;
+        if (c0 == OBJ_CHAR) {
+            if (const Obj *ob = q.obj_at(s.a))
+                o.image((int)lroundf(ox + s.x0 * z), base + ob->depth - ob->h, ob->w, ob->h, ob->img, s.f.color);
+            continue;
+        }
         std::string txt;
         if (c0 == 1 || c0 == 2) {
             char b[12];

@@ -6,6 +6,3 @@ idf_component_register(SRCS "main.cpp" "ili9341.cpp" "../../shared/render.cpp"
                        REQUIRES esp_driver_spi esp_driver_uart esp_driver_gpio esp_driver_ledc nvs_flash app_update esp_partition esp_timer)
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -Wno-missing-field-initializers -Wno-unused-function -Wno-unused-variable)
 set_source_files_properties(main.cpp ili9341.cpp PROPERTIES COMPILE_OPTIONS "-Os")
-if(ASK_APP)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE ASK_APP=1)
-endif()

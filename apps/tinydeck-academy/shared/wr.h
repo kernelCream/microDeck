@@ -1,8 +1,7 @@
-// TinyDeck Writer: a word processor in the manner of LibreOffice Writer for the TinyDeck.
-// The Cardputer holds the document, the layout, the files and the menus; the CYD is the page:
-// the Cardputer sends it what to draw (a display list of rectangles and runs of text in the
-// document fonts, already placed), and the CYD draws it with real outline fonts and sends back
-// touches.
+// TinyDeck Academy (on TinyDeck Writer's engine): the Cardputer holds the page, its layout and the
+// pack on the card; the CYD is the page: the Cardputer sends it what to draw (a display list of
+// rectangles, runs of text in the document fonts and pictures, already placed), the CYD draws it with
+// real outline fonts, asks for the pictures it lacks and sends back touches.
 //
 // Frame: A5 57 | type | len LE16 | payload | CRC16-CCITT LE (over type, len, payload)
 #pragma once
@@ -24,10 +23,12 @@ enum : uint8_t {
     W_CURSOR = 0x04,    // i16 x, y, h, u8 w, u16 colour, u8 on (the CYD blinks it)
     W_BRIGHT = 0x05,    // u8 0..255
     W_PING = 0x06,      // nothing: the Cardputer is there (twice a second)
+    W_IMG_DATA = 0x07,  // u32 id, u32 total, u32 offset, bytes: a piece of a picture (total 0: there is none)
     W_HELLO = 0x40,     // CYD -> Cardputer: (re)started, send everything
     W_TOUCH = 0x41,     // CYD -> Cardputer: u8 state (0 up, 1 down, 2 held), i16 x, i16 y
     W_FPS = 0x42,       // CYD -> Cardputer: u8 pictures per second
     W_NEED = 0x43,      // CYD -> Cardputer: a picture arrived broken, send it again
+    W_IMG_NEED = 0x44,  // CYD -> Cardputer: u32 id ...: send these pictures
 };
 
 // ---- display list items (little-endian, packed)
@@ -39,6 +40,7 @@ enum : uint8_t {
     IT_DASH = 4,        // i16 x, y, w, u16 colour: a dashed line
     IT_FRAME = 5,       // i16 x, y, w, h, u16 colour: a 1 px outline
     IT_SHADE = 6,       // i16 x, y, w, h, u16 colour, u8 alpha (0..255): a see-through rectangle
+    IT_IMAGE = 7,       // i16 x, y, w, h, u32 picture id, u16 colour (a mask's ink): a picture (see IMG_*)
 };
 enum : uint8_t { TF_UNDER = 1, TF_STRIKE = 2, TF_DUNDER = 4, TF_BOLDER = 8 };
 
@@ -63,6 +65,13 @@ static const char *const FAM_NAME[FAM_COUNT] = {"Liberation Serif", "Liberation 
 #define C_TABLE    0xA2A9B1
 
 static inline uint16_t rgb565(uint32_t c) { return (uint16_t)(((c >> 19) & 31) << 11 | ((c >> 10) & 63) << 5 | ((c >> 3) & 31)); }
+
+// ---- pictures (as kept in the pack's images.bin and sent with W_IMG_DATA):
+//   u16 w, u16 h, u8 kind, u8 colours - 1 (IMG_PAL), [colours x u16 RGB565 (IMG_PAL)], then raw deflate of
+//   IMG_PAL: w*h colour indices        IMG_MASK: rows of (w+1)/2 bytes, 4-bit coverage, high nibble first
+//   (a mask is drawn in the item's colour: formulas, words in other scripts)
+enum : uint8_t { IMG_PAL = 0, IMG_MASK = 1 };
+#define IMG_HEAD 6
 
 // ---- the frame
 static inline uint16_t wr_crc16(const uint8_t *p, int n, uint16_t c)

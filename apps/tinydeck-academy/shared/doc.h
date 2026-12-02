@@ -75,8 +75,13 @@ struct Line {                           // laid out (layout.cpp)
     float extra;                        // added to every space (justified)
     int pg, py;                         // placed: the page, and the top within the page's body (web: from the top)
 };
+// a picture in the text (Academy: figures, formulas, words in other scripts): the character OBJ_CHAR
+// stands for it; its size is in screen pixels (lay::obj_z turns them into twips)
+const uint8_t OBJ_CHAR = 0x1A;
+struct Obj { int off; uint32_t img; uint16_t w, h; int16_t depth; uint8_t mask; };   // depth: pixels below the baseline
 struct Para {
-    std::string t;                      // '\t' tab, '\n' line break, 0x01 page number, 0x02 page count
+    std::string t;                      // '\t' tab, '\n' line break, 0x01 page number, 0x02 page count, OBJ_CHAR a picture
+    std::vector<Obj> objs;              // the pictures, by offset
     std::vector<Run> runs;              // cover t exactly
     uint8_t style = S_DEFAULT;
     ParaAttr pa;
@@ -91,6 +96,12 @@ struct Para {
     mutable int start_pg = 0, start_y = 0;   // where the flow stood before it
     mutable int row_h = 0;              // a table row's height (on the row's first cell)
     void drop_layout() const { L.clear(); lw = -1; }
+    const Obj *obj_at(int off) const    // the picture at offset off
+    {
+        int lo = 0, hi = (int)objs.size() - 1;
+        while (lo <= hi) { int m = (lo + hi) / 2; if (objs[m].off == off) return &objs[m]; if (objs[m].off < off) lo = m + 1; else hi = m - 1; }
+        return nullptr;
+    }
     uint16_t attr_at(int off) const;    // the formatting of the character at off (or before it at the end)
     uint16_t attr_before(int off) const;   // what typing at off takes
     void normalize();                   // merge equal runs, drop empty ones

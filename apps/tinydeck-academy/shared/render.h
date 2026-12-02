@@ -15,4 +15,10 @@ const int NBANDS = 240 / BAND;
 void hashes(uint32_t out[NBANDS]);
 void cursor_bands(int *b0, int *b1);
 float text_width(int face, float size_px, const char *s, int n);   // for the CYD's own labels
+// pictures: kept unpacked in a cache of `bytes` (the least recently drawn go first)
+void img_budget(int bytes);
+bool img_add(uint32_t id, const uint8_t *blob, int n);   // a whole picture as wr.h describes it
+void img_fail(uint32_t id);                              // there is none: a grey box from now on
+int img_missing(uint32_t *out, int max);                 // pictures the list shows that the cache lacks
+bool img_shown(uint32_t id);                             // the current list shows it
 }

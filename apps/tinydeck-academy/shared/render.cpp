@@ -4,6 +4,12 @@
 #include <string.h>
 #include <math.h>
 
+#ifdef ESP_PLATFORM
+#include "miniz.h"          // the ROM's inflate
+#else
+#include "mz.h"             // third_party/miniz (the PC build)
+#endif
+
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
 #include "stb_truetype.h"
@@ -105,6 +111,116 @@ float text_width(int face, float size_px, const char *s, int n)
 void set_list(const uint8_t *items, int n, uint16_t bg) { s_items = items; s_n = n; s_bg = bg; }
 void set_cursor(int x, int y, int w, int h, uint16_t c, bool on) { s_cur = {x, y, w, h, c, on}; }
 
+// ---------------------------------------------------------------- the pictures
+struct Img { uint32_t id; uint16_t w, h; uint8_t kind, failed; uint16_t ncol; uint32_t used; int bytes; uint8_t *mem; };
+static const int NIMG = 48;
+static Img s_img[NIMG];
+static int s_img_budget = 64 * 1024, s_img_total;
+static uint32_t s_tick;
+
+void img_budget(int bytes) { s_img_budget = bytes; }
+static Img *img_find(uint32_t id)
+{
+    for (auto &m : s_img) if ((m.mem || m.failed) && m.id == id) return &m;
+    return nullptr;
+}
+static void img_drop(Img &m)
+{
+    free(m.mem);
+    s_img_total -= m.bytes;
+    m = Img{};
+}
+static Img *img_slot(int need)
+{
+    // room: the least recently drawn go first
+    for (;;) {
+        int free_slot = -1, oldest = -1;
+        for (int i = 0; i < NIMG; i++) {
+            if (!s_img[i].mem && !s_img[i].failed) { if (free_slot < 0) free_slot = i; continue; }
+            if (oldest < 0 || s_img[i].used < s_img[oldest].used) oldest = i;
+        }
+        if (free_slot >= 0 && s_img_total + need <= s_img_budget) return &s_img[free_slot];
+        if (oldest < 0) return free_slot >= 0 ? &s_img[free_slot] : nullptr;
+        img_drop(s_img[oldest]);
+    }
+}
+void img_fail(uint32_t id)
+{
+    if (img_find(id)) return;
+    Img *m = img_slot(0);
+    if (!m) return;
+    *m = Img{};
+    m->id = id;
+    m->failed = 1;
+    m->used = ++s_tick;
+}
+bool img_add(uint32_t id, const uint8_t *b, int n)
+{
+    if (n < IMG_HEAD) { img_fail(id); return false; }
+    if (Img *old = img_find(id)) img_drop(*old);
+    int w = b[0] | b[1] << 8, h = b[2] | b[3] << 8, kind = b[4], ncol = kind == IMG_PAL ? b[5] + 1 : 0;
+    int head = IMG_HEAD + ncol * 2;
+    if (w <= 0 || h <= 0 || w > 640 || h > 640 || n < head) { img_fail(id); return false; }
+    int raw = kind == IMG_PAL ? w * h : (w + 1) / 2 * h;
+    int bytes = ncol * 2 + raw;
+    if (bytes > s_img_budget) { img_fail(id); return false; }
+    Img *m = img_slot(bytes);
+    if (!m) return false;
+    uint8_t *mem = (uint8_t *)malloc(bytes);
+    if (!mem) { img_fail(id); return false; }
+    memcpy(mem, b + IMG_HEAD, ncol * 2);
+    size_t got = tinfl_decompress_mem_to_mem(mem + ncol * 2, raw, b + head, n - head, 0);
+    if (got != (size_t)raw) { free(mem); img_fail(id); return false; }
+    *m = Img{id, (uint16_t)w, (uint16_t)h, (uint8_t)kind, 0, (uint16_t)ncol, ++s_tick, bytes, mem};
+    s_img_total += bytes;
+    return true;
+}
+static inline uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+int img_missing(uint32_t *out, int max)
+{
+    int k = 0;
+    const uint8_t *p = s_items, *e = s_items + s_n;
+    while (p < e && k < max) {
+        uint8_t t = *p++;
+        int len;
+        switch (t) {
+            case IT_RECT: case IT_FRAME: len = 10; break;
+            case IT_SHADE: len = 11; break;
+            case IT_DASH: case IT_WAVE: len = 8; break;
+            case IT_TEXT: len = 13 + p[12]; break;
+            case IT_IMAGE: {
+                uint32_t id = rd32(p + 8);
+                bool dup = false;
+                for (int i = 0; i < k; i++) dup |= out[i] == id;
+                if (!dup && !img_find(id)) out[k++] = id;
+                len = 14;
+                break;
+            }
+            default: return k;
+        }
+        p += len;
+    }
+    return k;
+}
+bool img_shown(uint32_t id)
+{
+    const uint8_t *p = s_items, *e = s_items + s_n;
+    while (p < e) {
+        uint8_t t = *p++;
+        int len;
+        switch (t) {
+            case IT_RECT: case IT_FRAME: len = 10; break;
+            case IT_SHADE: len = 11; break;
+            case IT_DASH: case IT_WAVE: len = 8; break;
+            case IT_TEXT: len = 13 + p[12]; break;
+            case IT_IMAGE: if (rd32(p + 8) == id) return true; len = 14; break;
+            default: return false;
+        }
+        p += len;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------- pixels
 static inline uint16_t blend(uint16_t fg, uint16_t bg, int a)   // a 0..255
 {
@@ -196,6 +312,44 @@ static void draw_text(const Band &b, const uint8_t *p, int *len)
     }
 }
 
+static void draw_image(const Band &b, const uint8_t *p)
+{
+    int x = rd16(p), y = rd16(p + 2), w = rd16(p + 4), h = rd16(p + 6);
+    uint32_t id = rd32(p + 8);
+    uint16_t ink = (uint16_t)rd16(p + 12);
+    if (y >= b.y1 || y + h <= b.y0) return;
+    Img *m = img_find(id);
+    if (!m || m->failed) {   // not here yet (or none): a quiet box
+        shade(b, x, y, w, h, 0x8410, m ? 40 : 24);
+        return;
+    }
+    m->used = ++s_tick;
+    int ww = m->w < w ? m->w : w, hh = m->h < h ? m->h : h;
+    int ya = y < b.y0 ? b.y0 : y, yb = y + hh > b.y1 ? b.y1 : y + hh;
+    int xa = x < 0 ? 0 : x, xb = x + ww > WR_W ? WR_W : x + ww;
+    if (m->kind == IMG_PAL) {
+        const uint16_t *pal = (const uint16_t *)m->mem;
+        const uint8_t *px = m->mem + m->ncol * 2;
+        for (int yy = ya; yy < yb; yy++) {
+            uint16_t *r = b.px + (yy - b.y0) * WR_W;
+            const uint8_t *src = px + (yy - y) * m->w;
+            for (int xx = xa; xx < xb; xx++) r[xx] = pal[src[xx - x]];
+        }
+    } else {
+        const uint8_t *px = m->mem;
+        int stride = (m->w + 1) / 2;
+        for (int yy = ya; yy < yb; yy++) {
+            uint16_t *r = b.px + (yy - b.y0) * WR_W;
+            const uint8_t *src = px + (yy - y) * stride;
+            for (int xx = xa; xx < xb; xx++) {
+                int k = xx - x;
+                int a = (src[k >> 1] >> ((k & 1) ? 0 : 4)) & 15;
+                if (a) r[xx] = a == 15 ? ink : blend(ink, r[xx], a * 17);
+            }
+        }
+    }
+}
+
 void band(uint16_t *px, int y0, int y1)
 {
     Band b = {px, y0, y1};
@@ -233,6 +387,7 @@ void band(uint16_t *px, int y0, int y1)
                 break;
             }
             case IT_TEXT: { int len; draw_text(b, p, &len); p += len; break; }
+            case IT_IMAGE: draw_image(b, p); p += 14; break;
             default: p = e;
         }
     }
@@ -257,6 +412,20 @@ void hashes(uint32_t out[NBANDS])
             case IT_RECT: case IT_FRAME: ya = rd16(p + 2); yb = ya + rd16(p + 6); len = 10; break;
             case IT_SHADE: ya = rd16(p + 2); yb = ya + rd16(p + 6); len = 11; break;
             case IT_DASH: case IT_WAVE: ya = rd16(p + 2) - 1; yb = ya + 4; len = 8; break;
+            case IT_IMAGE: {
+                ya = rd16(p + 2);
+                yb = ya + rd16(p + 6);
+                len = 14;
+                // its arrival changes the band
+                Img *m = img_find(rd32(p + 8));
+                uint8_t state = m ? (m->failed ? 2 : 1) : 0;
+                p += len;
+                int b0 = ya / BAND, b1 = (yb - 1) / BAND;
+                if (b0 < 0) b0 = 0;
+                if (b1 >= NBANDS) b1 = NBANDS - 1;
+                for (int k = b0; k <= b1; k++) out[k] = mixh(mixh(out[k] * 31 + 7, start, (int)(p - start)), &state, 1);
+                continue;
+            }
             case IT_TEXT: {
                 int by = rd16(p + 2);
                 float size = (uint16_t)rd16(p + 5) / 16.0f;

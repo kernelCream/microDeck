@@ -12,6 +12,8 @@ const int CELL_PAD = 57;        // a table cell's padding, 0.1 cm
 const int WEB_BREAK = 300;      // web layout: the room a page break takes
 
 void run(Doc &d, bool web, int wrap);          // up to date (only what changed)
+extern float obj_z;                             // pixels per twip, for the pictures' sizes (the view sets it)
+float obj_w(const Para &q, int off);           // a picture's width in twips (0: none there)
 // measuring
 float char_w(const CharFmt &f, uint8_t c);      // twips
 int font_px_size(const CharFmt &f);             // the em size in twips, super/subscript applied

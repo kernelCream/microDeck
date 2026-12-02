@@ -5,22 +5,22 @@
 // ---------------------------------------------------------------- styles
 // Writer's default template: the sizes, spacing and fonts it gives a new document.
 const Style STYLES[S_COUNT] = {
-    // TinyDeck Wiki: Wikipedia's look (sans text, serif title and section headings)
+    // TinyDeck Academy: a textbook's look (serif text and chapter titles, sans subheadings, grey captions)
     //  name                odt   docx  fam  size  b      i      colour    align       before after line  indl indr keep   outl next
-    {"Default",            "",   "",   1,  22, false, false, 0x202122, AL_LEFT,     0,    0,  110,    0,   0, false, 0, S_DEFAULT},
-    {"Body",               "",   "",   1,  22, false, false, 0x202122, AL_LEFT,     0,  140,  125,    0,   0, false, 0, S_BODY},
-    {"Title",              "",   "",   0,  48, false, false, 0x000000, AL_LEFT,     0,   40,  100,    0,   0, true,  0, S_BODY},
-    {"Description",        "",   "",   1,  19, false, true,  0x54595D, AL_LEFT,     0,  220,  110,    0,   0, false, 0, S_BODY},
-    {"Section",            "",   "",   0,  36, false, false, 0x000000, AL_LEFT,   260,  100,  100,    0,   0, true,  1, S_BODY},
-    {"Subsection",         "",   "",   1,  25, true,  false, 0x000000, AL_LEFT,   200,   60,  100,    0,   0, true,  2, S_BODY},
-    {"Subsubsection",      "",   "",   1,  22, true,  false, 0x000000, AL_LEFT,   160,   40,  100,    0,   0, true,  3, S_BODY},
-    {"Heading 4",          "",   "",   1,  22, true,  true,  0x000000, AL_LEFT,   140,   40,  100,    0,   0, true,  4, S_BODY},
-    {"Quote",              "",   "",   1,  22, false, false, 0x202122, AL_LEFT,     0,  120,  125,  420,   0, false, 0, S_QUOTE},
-    {"Code",               "",   "",   2,  20, false, false, 0x202122, AL_LEFT,     0,    0,  100,    0,   0, false, 0, S_PRE},
-    {"Infobox title",      "",   "",   1,  23, true,  false, 0x000000, AL_CENTER,   0,   60,  100,    0,   0, true,  0, S_BODY},
-    {"Header",             "",   "",   1,  22, false, false, 0x202122, AL_LEFT,     0,    0,  100,    0,   0, false, 0, S_HEADER},
-    {"Footer",             "",   "",   1,  18, false, false, 0x54595D, AL_LEFT,   200,    0,  110,    0,   0, false, 0, S_FOOTER},
-    {"Table",              "",   "",   1,  19, false, false, 0x202122, AL_LEFT,     0,    0,  105,    0,   0, false, 0, S_TABLE},
+    {"Default",            "",   "",   0,  22, false, false, 0x24292E, AL_LEFT,     0,    0,  110,    0,   0, false, 0, S_DEFAULT},
+    {"Body",               "",   "",   0,  23, false, false, 0x24292E, AL_LEFT,     0,  130,  132,    0,   0, false, 0, S_BODY},
+    {"Title",              "",   "",   0,  42, false, false, 0x111111, AL_LEFT,     0,   60,  100,    0,   0, true,  0, S_BODY},
+    {"Description",        "",   "",   1,  19, false, false, 0x6A737D, AL_LEFT,     0,  220,  115,    0,   0, false, 0, S_BODY},
+    {"Section",            "",   "",   0,  32, false, false, 0x111111, AL_LEFT,   280,  100,  100,    0,   0, true,  1, S_BODY},
+    {"Subsection",         "",   "",   1,  24, true,  false, 0x111111, AL_LEFT,   220,   60,  100,    0,   0, true,  2, S_BODY},
+    {"Subsubsection",      "",   "",   1,  22, true,  false, 0x24292E, AL_LEFT,   160,   40,  100,    0,   0, true,  3, S_BODY},
+    {"Heading 4",          "",   "",   1,  22, true,  true,  0x24292E, AL_LEFT,   140,   40,  100,    0,   0, true,  4, S_BODY},
+    {"Quote",              "",   "",   1,  21, false, false, 0x3D444B, AL_LEFT,     0,  120,  125,  360,   0, false, 0, S_QUOTE},
+    {"Code",               "",   "",   2,  19, false, false, 0x24292E, AL_LEFT,     0,    0,  100,  120,   0, false, 0, S_PRE},
+    {"Caption",            "",   "",   1,  18, false, true,  0x6A737D, AL_CENTER,  40,  200,  110,    0,   0, false, 0, S_BODY},
+    {"Header",             "",   "",   1,  22, false, false, 0x24292E, AL_LEFT,     0,    0,  100,    0,   0, false, 0, S_HEADER},
+    {"Footer",             "",   "",   1,  18, false, false, 0x6A737D, AL_LEFT,   200,    0,  110,    0,   0, false, 0, S_FOOTER},
+    {"Table",              "",   "",   1,  19, false, false, 0x24292E, AL_LEFT,     0,    0,  105,    0,   0, false, 0, S_TABLE},
 };
 
 static bool eq_nocase(const char *a, const char *b)

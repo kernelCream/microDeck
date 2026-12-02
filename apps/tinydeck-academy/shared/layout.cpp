@@ -6,6 +6,20 @@
 
 namespace lay {
 
+float obj_z = 0.05f;
+float obj_w(const Para &q, int off)
+{
+    const Obj *o = q.obj_at(off);
+    return o ? o->w / obj_z : 0;
+}
+// a character's advance where the paragraph is known (pictures have their own widths)
+static inline float adv_q(const Para &q, const ParaFmt &pf, int i, const CharFmt &f, float x)
+{
+    uint8_t c = (uint8_t)q.t[i];
+    if (c == OBJ_CHAR) return obj_w(q, i);
+    return advance(pf, c, f, x);
+}
+
 int font_px_size(const CharFmt &f)
 {
     int s = f.size * 10;
@@ -117,6 +131,12 @@ static void line_heights(const Doc &d, const Para &q, Line &ln, int line_pct)
         for (int i = ln.start; i < e && i < (int)q.t.size(); i++) {
             int a, b;
             font_metrics(w.at(i), &a, &b);
+            if ((uint8_t)q.t[i] == OBJ_CHAR) {
+                if (const Obj *o = q.obj_at(i)) {
+                    a = std::max(a, (int)((o->h - o->depth + 1) / obj_z));
+                    b = std::max(b, (int)((o->depth + 1) / obj_z));
+                }
+            }
             asc = std::max(asc, a);
             desc = std::max(desc, b);
         }
@@ -153,7 +173,7 @@ static void break_para(const Doc &d, const Para &q, int W)
             uint8_t c = t[i];
             if (c == '\n') { i++; forced = true; break; }
             const CharFmt &f = w.at(i);
-            float a = advance(pf, c, f, lx + x);
+            float a = adv_q(q, pf, i, f, lx + x);
             if (c == ' ') {
                 if (i == s || t[i - 1] != ' ') brk_w = x;
                 brk = i + 1;
@@ -242,7 +262,7 @@ float x_of(const Doc &d, const Para &q, const Line &ln, int off)
     for (int i = ln.start; i < off && i < ln.end; i++) {
         uint8_t c = q.t[i];
         if (c == '\n') break;
-        x += advance(pf, c, w.at(i), x);
+        x += adv_q(q, pf, i, w.at(i), x);
         if (c == ' ') x += ln.extra;
     }
     return x;
@@ -257,7 +277,7 @@ int off_at(const Doc &d, const Para &q, const Line &ln, float tx)
     if (e > ln.start && (q.t[e - 1] == '\n' || (e < (int)q.t.size() && e > ln.start && q.t[e - 1] == ' '))) e--;
     for (int i = ln.start; i < e; i++) {
         uint8_t c = q.t[i];
-        float a = advance(pf, c, w.at(i), x) + (c == ' ' ? ln.extra : 0);
+        float a = adv_q(q, pf, i, w.at(i), x) + (c == ' ' ? ln.extra : 0);
         if (tx < x + a / 2) return i;
         x += a;
     }
