@@ -53,6 +53,7 @@ struct Voice {
     float t, vol, pitch, dur;
     float ph[4];
     SVF f;
+    uint32_t n;      // samples made (filter sweeps update every 16th)
     bool on;
 };
 const int NV = 14;
@@ -229,7 +230,7 @@ float voice(Voice &v)
         case S_JACKPOT: {   // a fanfare, a sweep and a gong-ish bell
             static const int N[8] = {60, 64, 67, 72, 76, 79, 84, 88};
             float a = arp(t, N, 8, 0.07f, saww, 3) * 0.35f;
-            v.f.set(400 + 6000 * fminf(t / 1.2f, 1), 0.6f);
+            if ((v.n++ & 15) == 0) v.f.set(400 + 6000 * fminf(t / 1.2f, 1), 0.6f);   // (every 0.5 ms: a tanf each)
             v.f.run(n);
             s = a + v.f.bp * env(t, 0.6f, 2) * 0.25f + bellv(t, 523) * 0.25f + (t > 0.56f ? bellv(t - 0.56f, 1047) * 0.3f : 0);
             break;
@@ -261,7 +262,7 @@ float voice(Voice &v)
             break;
         }
         case S_ORBIT: {   // a comet: a whoosh and a chime
-            v.f.set(600 + 3000 * fs(t * 0.8f) * fs(t * 0.8f), 0.6f);
+            if ((v.n++ & 15) == 0) v.f.set(600 + 3000 * fs(t * 0.8f) * fs(t * 0.8f), 0.6f);
             v.f.run(n);
             s = v.f.bp * env(t, 0.15f, 5) * 0.5f + bellv(t, 988 * p) * 0.3f;
             break;
@@ -314,6 +315,7 @@ float m_t;             // seconds into the bar
 int m_step = -1;
 float m_ph[6];
 float m_env[6];
+uint32_t m_n;
 SVF f_bass, f_pad, f_hat;
 // A minor, 16 steps a bar, four bars. 0 = rest
 const uint8_t BASS[4][16] = {{45, 0, 45, 0, 57, 0, 45, 0, 45, 0, 45, 0, 55, 0, 57, 0}, {41, 0, 41, 0, 53, 0, 41, 0, 41, 0, 41, 0, 52, 0, 53, 0},
@@ -345,7 +347,7 @@ float music_sample()
     // bass
     int bn = BASS[bar][st] ? BASS[bar][st] : BASS[bar][st > 0 ? st - 1 : 0];
     m_ph[0] += note(bn) * INV;
-    f_bass.set(300 + 1400 * m_env[0], 0.55f);
+    if ((m_n++ & 15) == 0) f_bass.set(300 + 1400 * m_env[0], 0.55f);   // (every 0.5 ms: a tanf each)
     f_bass.run(sw(m_ph[0]) + sw(m_ph[0] * 1.005f));
     s += f_bass.lp * m_env[0] * 0.32f;
     m_env[0] *= 0.99985f;
@@ -357,7 +359,6 @@ float music_sample()
     // a soft pad
     float pad = 0;
     for (int k = 0; k < 3; k++) pad += sw(note(CHORD[bar][k] - 12) * m_t * (1 + k * 0.002f));
-    f_pad.set(900, 0.2f);
     f_pad.run(pad);
     s += f_pad.lp * (tr == T_ATTRACT ? 0.08f : 0.045f);
     // drums
@@ -426,6 +427,7 @@ void start()
     for (int i = 0; i < 128; i++) NOTE[i] = 440.f * powf(2.f, (i - 69) / 12.f);
     durations();
     f_hat.set(7000, 0.2f);
+    f_pad.set(900, 0.2f);
     xTaskCreatePinnedToCore(task, "sound", 4096, nullptr, 22, nullptr, 1);
 }
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;

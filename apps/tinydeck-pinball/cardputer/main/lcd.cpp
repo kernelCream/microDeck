@@ -17,7 +17,7 @@ public:
         auto b = _bus.config();
         b.spi_host = SPI2_HOST;
         b.spi_mode = 0;
-        b.freq_write = 40000000;
+        b.freq_write = 80000000;   // (as TinyDeck Home runs it: a frame's pixels out twice as fast)
         b.freq_read = 16000000;
         b.spi_3wire = true;
         b.use_lock = true;

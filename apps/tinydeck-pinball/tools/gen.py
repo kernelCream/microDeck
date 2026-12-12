@@ -80,6 +80,8 @@ def emit_geo(path):
     w("#define PB_DEF_GAP_MM %s\n#define PB_DEF_OFF_MM %s\n#define PB_DMD_H %s" % (f(geo.DEF_GAP_MM), f(geo.DEF_OFF_MM), f(geo.DMD_H)))
     w("#define PB_PLUNGER_X %s\n#define PB_PLUNGER_Y %s\n#define PB_SAUCER_X %s\n#define PB_SAUCER_Y %s" % (f(geo.PLUNGER_X), f(geo.PLUNGER_Y), f(geo.SAUCER[0]), f(geo.SAUCER[1])))
     w("#define PB_SPINNER_Y %s\n#define PB_DRAIN_Y %s\n" % (f(geo.SPINNER_Y), f(geo.DRAIN_Y)))
+    w("// the gate: where the ball goes down to the Cardputer screen (its walls, upper table; baked into the art)")
+    w("#define PB_GATE_L %s\n#define PB_GATE_R %s\n" % (f(geo.GATE_L), f(geo.GATE_R)))
     w("enum { " + ", ".join("MAT_" + n for n in geo.MAT_NAMES) + " };")
     w("enum { " + ", ".join("SW_" + n for n in geo.SWITCHES) + ", SW_COUNT };")
     w("enum { " + ", ".join("LAMP_" + n for n in art.LAMP_NAMES) + ", LAMP_COUNT };\n")

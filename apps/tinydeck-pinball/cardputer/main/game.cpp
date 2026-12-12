@@ -355,6 +355,22 @@ void load()
 #ifdef ESP_PLATFORM
     }
 #endif
+#ifdef ESP_PLATFORM
+    // The screens' fit is the deck's, as lined up in Rollaway (its G screen): the same screens, the same
+    // gap and offset. (Its settings: magic "ROL2", then the gap and the offset, floats.)
+    S.gap_mm = PB_DEF_GAP_MM; S.off_mm = PB_DEF_OFF_MM;
+    if (nvs_open("rollaway", NVS_READONLY, &h) == ESP_OK) {
+        uint8_t b[64];
+        size_t n = sizeof b;
+        if (nvs_get_blob(h, "set", b, &n) == ESP_OK && n >= 12) {
+            uint32_t m;
+            float g, o;
+            memcpy(&m, b, 4); memcpy(&g, b + 4, 4); memcpy(&o, b + 8, 4);
+            if (m == 0x524F4C32 && g >= 0 && g < 60 && o > -30 && o < 30) { S.gap_mm = g; S.off_mm = o; }
+        }
+        nvs_close(h);
+    }
+#endif
     if (hi[0].score == 0) {
         static const char *N[5] = {"NEB", "ULA", "SOL", "ION", "ORB"};
         static const uint32_t V[5] = {1500000, 1000000, 750000, 500000, 250000};
@@ -376,7 +392,7 @@ void save_settings()
     nvs_close(h);
 #endif
 }
-float gravity() { static const float G[3] = {1050, 1350, 1700}; return G[S.speed % 3]; }
+float gravity() { static const float G[3] = {900, 1150, 1450}; return G[S.speed % 3]; }   // (units/s^2: 1 unit = a real table's mm)
 
 void init(Table *t)
 {

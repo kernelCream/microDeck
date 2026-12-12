@@ -11,7 +11,7 @@
 #define PB_BOT_PX 0.873f
 #define PB_BALL_R 13.500f
 #define PB_DEF_GAP_MM 20.000f
-#define PB_DEF_OFF_MM 8.000f
+#define PB_DEF_OFF_MM 6.500f
 #define PB_DMD_H 52.500f
 #define PB_PLUNGER_X 578.000f
 #define PB_PLUNGER_Y 438.000f
@@ -19,6 +19,10 @@
 #define PB_SAUCER_Y 300.000f
 #define PB_SPINNER_Y 300.000f
 #define PB_DRAIN_Y 173.000f
+
+// the gate: where the ball goes down to the Cardputer screen (its walls, upper table; baked into the art)
+#define PB_GATE_L 98.792f
+#define PB_GATE_R 365.792f
 
 enum { MAT_RAIL, MAT_RUBBER, MAT_SLING, MAT_BUMPER, MAT_DROP, MAT_STANDUP, MAT_POST, MAT_ONEWAY };
 enum { SW_LANE0, SW_LANE1, SW_LANE2, SW_LORB_TOP, SW_LORB_BOT, SW_RORB_TOP, SW_RORB_BOT, SW_SPINNER, SW_SHOOTER, SW_GATE, SW_INLANE_L, SW_INLANE_R, SW_COUNT };
@@ -30,7 +34,8 @@ typedef struct { float x0, y0, x1, y1; uint8_t sw; } pb_sensor_t;
 typedef struct { float px, py, len, r0, r1, rest, up; } pb_flipper_def_t;   // degrees, y down
 
 static const pb_seg_t PB_TOP_SEGS[] = {
-    {16.000f, 450.000f, 16.000f, 208.000f, 4.000f, MAT_RAIL, 0},
+    {98.792f, 450.000f, 16.000f, 380.000f, 4.000f, MAT_RAIL, 0},
+    {16.000f, 380.000f, 16.000f, 208.000f, 4.000f, MAT_RAIL, 0},
     {16.000f, 208.000f, 16.822f, 192.321f, 4.000f, MAT_RAIL, 0},
     {16.822f, 192.321f, 19.278f, 176.813f, 4.000f, MAT_RAIL, 0},
     {19.278f, 176.813f, 23.342f, 161.647f, 4.000f, MAT_RAIL, 0},
@@ -63,12 +68,12 @@ static const pb_seg_t PB_TOP_SEGS[] = {
     {593.378f, 153.051f, 595.343f, 165.457f, 4.000f, MAT_RAIL, 0},
     {595.343f, 165.457f, 596.000f, 178.000f, 4.000f, MAT_RAIL, 0},
     {596.000f, 178.000f, 596.000f, 470.000f, 4.000f, MAT_RAIL, 0},
+    {560.000f, 335.000f, 365.792f, 450.000f, 4.000f, MAT_RAIL, 0},
     {560.000f, 450.000f, 560.000f, 200.000f, 3.000f, MAT_RAIL, 0},
     {596.000f, 200.000f, 560.000f, 200.000f, 1.500f, MAT_ONEWAY, 0},
     {560.000f, 462.000f, 596.000f, 462.000f, 2.000f, MAT_RAIL, 0},
-    {560.000f, 450.000f, 560.000f, 470.000f, 3.000f, MAT_RAIL, 0},
-    {64.000f, 200.000f, 64.000f, 432.000f, 3.000f, MAT_RAIL, 0},
-    {516.000f, 200.000f, 516.000f, 432.000f, 3.000f, MAT_RAIL, 0},
+    {64.000f, 200.000f, 64.000f, 330.000f, 3.000f, MAT_RAIL, 0},
+    {516.000f, 200.000f, 516.000f, 320.000f, 3.000f, MAT_RAIL, 0},
     {215.000f, 100.000f, 215.000f, 140.000f, 2.500f, MAT_RAIL, 0},
     {265.000f, 100.000f, 265.000f, 140.000f, 2.500f, MAT_RAIL, 0},
     {315.000f, 100.000f, 315.000f, 140.000f, 2.500f, MAT_RAIL, 0},
@@ -85,19 +90,19 @@ static const pb_seg_t PB_TOP_SEGS[] = {
     {106.000f, 273.000f, 106.000f, 299.000f, 3.000f, MAT_DROP, 2},
     {511.000f, 230.000f, 511.000f, 256.000f, 2.500f, MAT_STANDUP, 0},
     {511.000f, 286.000f, 511.000f, 312.000f, 2.500f, MAT_STANDUP, 1},
-    {68.000f, 334.000f, 122.000f, 438.000f, 3.000f, MAT_SLING, 0},
-    {68.000f, 334.000f, 68.000f, 424.000f, 3.000f, MAT_RAIL, 0},
-    {68.000f, 424.000f, 122.000f, 438.000f, 3.000f, MAT_RAIL, 0},
-    {512.000f, 334.000f, 458.000f, 438.000f, 3.000f, MAT_SLING, 1},
-    {512.000f, 334.000f, 512.000f, 424.000f, 3.000f, MAT_RAIL, 0},
-    {512.000f, 424.000f, 458.000f, 438.000f, 3.000f, MAT_RAIL, 0},
+    {136.792f, 336.000f, 168.792f, 432.000f, 3.000f, MAT_SLING, 0},
+    {136.792f, 336.000f, 136.792f, 412.000f, 3.000f, MAT_RAIL, 0},
+    {136.792f, 412.000f, 168.792f, 432.000f, 3.000f, MAT_RAIL, 0},
+    {327.792f, 336.000f, 295.792f, 432.000f, 3.000f, MAT_SLING, 1},
+    {327.792f, 336.000f, 327.792f, 412.000f, 3.000f, MAT_RAIL, 0},
+    {327.792f, 412.000f, 295.792f, 432.000f, 3.000f, MAT_RAIL, 0},
 };
 static const pb_circ_t PB_TOP_CIRCS[] = {
     {560.000f, 200.000f, 4.000f, MAT_POST, 0},
     {64.000f, 200.000f, 5.000f, MAT_POST, 0},
     {516.000f, 200.000f, 5.000f, MAT_POST, 0},
-    {64.000f, 432.000f, 4.000f, MAT_POST, 0},
-    {516.000f, 432.000f, 4.000f, MAT_POST, 0},
+    {64.000f, 330.000f, 4.000f, MAT_POST, 0},
+    {516.000f, 320.000f, 4.000f, MAT_POST, 0},
     {215.000f, 100.000f, 4.000f, MAT_POST, 0},
     {215.000f, 140.000f, 4.000f, MAT_POST, 0},
     {265.000f, 100.000f, 4.000f, MAT_POST, 0},
@@ -109,19 +114,19 @@ static const pb_circ_t PB_TOP_CIRCS[] = {
     {240.000f, 196.000f, 22.000f, MAT_BUMPER, 0},
     {340.000f, 196.000f, 22.000f, MAT_BUMPER, 1},
     {290.000f, 262.000f, 22.000f, MAT_BUMPER, 2},
-    {68.000f, 334.000f, 6.000f, MAT_POST, 0},
-    {122.000f, 438.000f, 6.000f, MAT_POST, 0},
-    {512.000f, 334.000f, 6.000f, MAT_POST, 0},
-    {458.000f, 438.000f, 6.000f, MAT_POST, 0},
+    {136.792f, 336.000f, 6.000f, MAT_POST, 0},
+    {168.792f, 432.000f, 6.000f, MAT_POST, 0},
+    {327.792f, 336.000f, 6.000f, MAT_POST, 0},
+    {295.792f, 432.000f, 6.000f, MAT_POST, 0},
 };
 static const pb_sensor_t PB_TOP_SENSORS[] = {
     {222.000f, 108.000f, 258.000f, 132.000f, SW_LANE0},
     {272.000f, 108.000f, 308.000f, 132.000f, SW_LANE1},
     {322.000f, 108.000f, 358.000f, 132.000f, SW_LANE2},
     {18.000f, 210.000f, 62.000f, 228.000f, SW_LORB_TOP},
-    {18.000f, 410.000f, 62.000f, 428.000f, SW_LORB_BOT},
+    {18.000f, 312.000f, 62.000f, 330.000f, SW_LORB_BOT},
     {518.000f, 210.000f, 558.000f, 228.000f, SW_RORB_TOP},
-    {518.000f, 410.000f, 558.000f, 428.000f, SW_RORB_BOT},
+    {518.000f, 296.000f, 558.000f, 314.000f, SW_RORB_BOT},
     {18.000f, 292.000f, 62.000f, 308.000f, SW_SPINNER},
     {562.000f, 360.000f, 594.000f, 450.000f, SW_SHOOTER},
     {562.000f, 150.000f, 594.000f, 196.000f, SW_GATE},
@@ -145,8 +150,8 @@ static const pb_flipper_def_t PB_FLIPPERS[2] = {
     {52.000f, 64.000f, 66.000f, 11.000f, 5.500f, 30.000f, -26.000f},
     {223.000f, 64.000f, 66.000f, 11.000f, 5.500f, 150.000f, 206.000f},
 };
-static const float PB_GAP_LEFT[4] = {16.000f, 450.000f, 4.000f, 0.000f};    // upper point, lower local point
-static const float PB_GAP_RIGHT[4] = {560.000f, 470.000f, 271.000f, 0.000f};
+static const float PB_GAP_LEFT[4] = {98.792f, 450.000f, 4.000f, -2.000f};    // upper point, lower local point
+static const float PB_GAP_RIGHT[4] = {365.792f, 450.000f, 271.000f, -2.000f};
 static const float PB_BUMPERS[3][2] = {{240.000f, 196.000f}, {340.000f, 196.000f}, {290.000f, 262.000f}};
 static const float PB_LANE_X[3] = {240.000f, 290.000f, 340.000f};
 static const float PB_DROPS[3][2] = {{200.000f, 228.000f}, {236.000f, 264.000f}, {272.000f, 300.000f}};   // y0, y1 at x 104

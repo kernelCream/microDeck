@@ -315,6 +315,15 @@ def planet(cv, x, y, r, kind, lit):
     return m, rgb
 
 
+def gate_glow(cv, x0, x1, y, d):
+    """A soft cool light at a screen's edge, over the way through to the other screen (d: -1 the light rises
+    from a lower edge, +1 it falls from an upper one)."""
+    e = np.clip(1 - (cv.wy - y) * d / 22.0, 0, 1) * ((cv.wy - y) * d <= 0)
+    side = np.clip((cv.wx - x0) / 24, 0, 1) * np.clip((x1 - cv.wx) / 24, 0, 1)
+    k = e * e * side * 0.30
+    cv.glow(k, C("5ab8ff"))
+
+
 # ---------------------------------------------------------------- the upper table
 def paint_top():
     cv = Canvas(320, 240, geo.TOP_PX)
@@ -325,8 +334,8 @@ def paint_top():
     # the shooter lane floor, and the orbit lanes: a darker, cooler path
     lane = cv.m_poly([(560, 196), (596, 196), (596, 450), (560, 450)])
     cv.shade(lane, 0.45)
-    for x0, x1 in ((16, 64), (516, 560)):
-        m = cv.m_poly([(x0, 190), (x1, 190), (x1, 450), (x0, 450)])
+    for x0, x1, y1 in ((16, 64, geo.ORB_L_END + 8), (516, 560, geo.ORB_R_END + 8)):
+        m = cv.m_poly([(x0, 190), (x1, 190), (x1, y1), (x0, y1)])
         cv.shade(m, 0.25)
         cv.paint(m, C("1a3a7a"), 0.18)
     # the black hole: an accretion disk round a dark saucer
@@ -349,46 +358,58 @@ def paint_top():
     # inserts
     for i, x in enumerate(geo.LANE_X):   # stars in the top lanes
         lamps.insert(L["LANE%d" % i], cv.m_poly(star_pts(x, 121, 4.5, 11)), C("ffd23a"))
-    lamps.insert(L["LORB"], cv.m_poly(arrow_pts(40, 378, 22, 34)), C("3ae0ff"))
-    lamps.insert(L["RORB"], cv.m_poly(arrow_pts(538, 378, 22, 34)), C("3ae0ff"))
-    lamps.insert(L["SPIN"], cv.m_circle(40, 336, 7), C("6aff8a"))
+    lamps.insert(L["LORB"], cv.m_poly(arrow_pts(40, 252, 22, 34)), C("3ae0ff"))
+    lamps.insert(L["RORB"], cv.m_poly(arrow_pts(538, 252, 22, 34)), C("3ae0ff"))
+    lamps.insert(L["SPIN"], cv.m_circle(40, 322, 7), C("6aff8a"))
     lamps.insert(L["SHOOT"], cv.m_poly(arrow_pts(578, 300, 18, 30)), C("ffffff"), glow_k=0.6)
     for i, (y0, y1) in enumerate(geo.STANDUPS):
         lamps.insert(L["STAND%d" % i], cv.m_circle(492, (y0 + y1) / 2, 6), C("ffe14a"))
     lamps.insert(L["DROPS"], cv.m_poly(arrow_pts(130, 250, 18, 30, ang=-90)), C("ff8a2a"))
-    lamps.insert(L["LOCK"], cv.m_poly(arrow_pts(392, 352, 20, 30, ang=-25)), C("4aff7a"))
-    lamps.insert(L["JACKPOT"], cv.m_poly(arrow_pts(448, 352, 20, 30, ang=25)), C("ff3a5a"))
+    lamps.insert(L["LOCK"], cv.m_poly(arrow_pts(392, 344, 20, 30, ang=-25)), C("4aff7a"))
+    lamps.insert(L["JACKPOT"], cv.m_poly(arrow_pts(448, 344, 20, 30, ang=25)), C("ff3a5a"))
     lamps.insert(L["MYSTERY"], cv.m_circle(420, 252, 9), C("c06aff"))
-    for i in range(4):   # bonus multipliers
-        x = 236 + i * 36
-        lamps.insert(L["X%d" % (i + 2)], cv.m_circle(x, 352, 12), C("ff9a3a"), glow_r=6)
-    lamps.insert(L["EB"], cv.m_poly(star_pts(290, 316, 6, 14, 6)), C("ff5ad0"))
+    XS = [geo.GATE_C + (i - 1.5) * 37 for i in range(4)]   # bonus multipliers, between the slings
+    for i, x in enumerate(XS):
+        lamps.insert(L["X%d" % (i + 2)], cv.m_circle(x, 374, 12), C("ff9a3a"), glow_r=6)
+    lamps.insert(L["EB"], cv.m_poly(star_pts(geo.GATE_C, 318, 6, 14, 6)), C("ff5ad0"))
 
     # labels under the inserts (painted, always on)
     def label(x, y, t, size, col="d8e4ff", a=0.85, angle=0):
         cv.paint(cv.m_text(x, y, t, size, angle=angle), C(col), a)
     for i in range(4):
-        m = cv.m_text(236 + i * 36, 352, "%dX" % (i + 2), 9.5)
+        m = cv.m_text(XS[i], 374, "%dX" % (i + 2), 9.5)
         cv.paint(m, C("ffd0a0"), 0.55)
         lamps.late.append((m, C("3a1400"), 0.9))
-    label(392, 376, "LOCK", 8.5, "a8ffc0")
-    label(448, 376, "JACKPOT", 7.5, "ffb0bc")
+    label(392, 367, "LOCK", 8.5, "a8ffc0")
+    label(448, 367, "JACKPOT", 7.5, "ffb0bc")
     label(420, 236, "MYSTERY", 7.5, "e0c0ff")
-    label(290, 334, "EXTRA BALL", 7, "ffc0ee")
-    label(40, 352, "SUPER", 6, "b0ffc8")
-    label(40, 404, "ORBIT", 6.5, "a0f0ff")
-    label(538, 404, "ORBIT", 6.5, "a0f0ff")
+    label(geo.GATE_C, 337, "EXTRA BALL", 7, "ffc0ee")
+    label(40, 340, "SUPER", 6, "b0ffc8")
+    label(40, 278, "ORBIT", 6.5, "a0f0ff")
+    label(538, 278, "ORBIT", 6.5, "a0f0ff")
     label(578, 330, "LAUNCH", 6.5, "ffffff", 0.7)
     label(420, 330, "BLACK HOLE", 7.5, "ffc890", 0.9)
 
-    # the logo: NEBULA, across the lower playfield
-    lm = cv.m_text(290, 404, "NEBULA", 40, FONT_LOGO, variation="ExtraBold Italic")
-    cv.glow(cv.blur(lm, 7) * 0.8, C("b04aff"))
-    grad = (np.clip((cv.wy - 386) / 36, 0, 1))[..., None]
+    # the aprons under the two diagonals (where no ball goes): dark metal with a lit edge, like the
+    # Cardputer's; the logo along the right one
+    for pts in ([geo.L_DIAG[0], geo.L_DIAG[1], (0, 460), (0, geo.L_DIAG[0][1])],
+                [geo.R_DIAG[0], geo.R_DIAG[1], (geo.R_DIAG[1][0], 460), (560, 460)]):
+        m = cv.m_poly(pts)
+        drop_shadow(cv, m, 2, 4, 4, 0.5)
+        cv.paint(m, cv.bevel(m, 3, C("2a2e44"), spec=0.4))
+        cv.glow(np.clip(m - cv.blur(m, 0.8), 0, 1) * 2.0, C("6a8aff"))
+    (ax, ay), (bx, by) = geo.R_DIAG
+    ang = math.degrees(math.atan2(by - ay, ax - bx))   # (the diagonal rises to the right: turned anticlockwise)
+    lx, ly = 474, 418
+    lm = cv.m_text(lx, ly, "NEBULA", 27, FONT_LOGO, angle=ang, variation="ExtraBold Italic")
+    cv.glow(cv.blur(lm, 5) * 0.7, C("b04aff"))
+    grad = (np.clip((cv.wy - (ly - 30)) / 60, 0, 1))[..., None]
     lc = C("7af0ff") * (1 - grad) + C("ff5ad8") * grad
-    cv.paint(cv.blur(lm, 0.9) * 1.0, C("0a0418"), 0.9)
+    cv.paint(cv.blur(lm, 0.8), C("0a0418"), 0.9)
     cv.paint(lm, lc, 1)
-    cv.glow(np.clip(lm - np.roll(lm, int(cv.u(1.2)), 0), 0, 1) * 0.6, C("ffffff"))
+
+    # the gate: a soft light along the screen's lower edge where the ball goes across (as in Rollaway)
+    gate_glow(cv, geo.GATE_L + 3, geo.GATE_R - 3, geo.TOP_H, -1)
 
     # slingshot plastics
     for i, (a, b, c) in enumerate(geo.SLINGS):
@@ -515,6 +536,7 @@ def paint_bottom(ox, oy):
     cv.paint(cv.m_text(ox + 137.5, oy + 152, "SHOOT AGAIN", 5.5), C("ffc0ee"), 0.7)
     lamps.insert(L["B_INL"], cv.m_poly(arrow_pts(ox + 20, oy + 22, 12, 18, up=False)), C("3ae0ff"), glow_r=4)
     lamps.insert(L["B_INR"], cv.m_poly(arrow_pts(ox + 255, oy + 22, 12, 18, up=False)), C("3ae0ff"), glow_r=4)
+    gate_glow(cv, ox + 7, ox + 268, oy, 1)
     # flipper bases (the flippers themselves are drawn live)
     for f in geo.FLIPPERS:
         m = cv.m_circle(ox + f["px"], oy + f["py"], f["r0"] + 3)

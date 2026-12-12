@@ -9,4 +9,5 @@ void poll();                // read what the CYD says (from the physics task)
 bool connected();
 int cyd_fps();
 bool wants_all();           // the CYD asked for everything (it just started)
+pb_touch_t touch();         // the fingers on the CYD's screen now
 }

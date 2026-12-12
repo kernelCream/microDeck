@@ -6,14 +6,15 @@ namespace phys {
 
 const float Table::GX0 = -64, Table::GY0 = -64;
 
-// the feel of the table
+// the feel of the table: a heavy steel ball (2026-12-12: a little slower, less lively than it was: less
+// bounce off everything, softer kicks, a slower flipper tip; gravity in game.cpp's gravity())
 static const float R = PB_BALL_R;
 static const float FL_ACC = 9000;      // flipper: how hard the coil kicks (rad/s^2)
-static const float FL_MAXW = 30;       // top angular speed (rad/s): the tip moves ~2000 units/s
+static const float FL_MAXW = 26;       // top angular speed (rad/s): the tip moves ~1700 units/s
 static const float FL_RACC = 2500, FL_RETW = 16;   // falling back
-static const float E_FLIP = 0.42f;
-static const float BUMP_KICK = 640, SLING_KICK = 560;
-static const float VMAX = 3800;
+static const float E_FLIP = 0.36f;
+static const float BUMP_KICK = 540, SLING_KICK = 470;
+static const float VMAX = 3200;
 
 static inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 
@@ -163,7 +164,7 @@ void Table::release_plunger()
     plunger_y = PB_PLUNGER_Y;
     for (Ball &b : ball)
         if (b.mode == BM_FREE && b.x > 561 && b.y > PB_PLUNGER_Y - 60 && fabsf(b.vy) < 300) {
-            float s = 800 + 2150 * powf(p, 1.1f);
+            float s = 720 + 1800 * powf(p, 1.1f);
             b.vy = -s;
             b.vx = 0;
             b.y = fminf(b.y, PB_PLUNGER_Y - 2 - R);
@@ -229,11 +230,11 @@ void Table::collide(Ball &b, float dt)
         b.x += nx * (minD - d);
         b.y += ny * (minD - d);
         float vn = b.vx * nx + b.vy * ny;
-        float e = 0.4f, fr = 0.02f;
+        float e = 0.33f, fr = 0.02f;
         switch (p.mat) {
-            case MAT_RUBBER: case MAT_POST: e = 0.7f; fr = 0.06f; break;
-            case MAT_SLING: e = 0.72f; fr = 0.05f; break;
-            case MAT_BUMPER: e = 0.6f; break;
+            case MAT_RUBBER: case MAT_POST: e = 0.6f; fr = 0.06f; break;
+            case MAT_SLING: e = 0.62f; fr = 0.05f; break;
+            case MAT_BUMPER: e = 0.5f; break;
             case MAT_DROP: e = 0.3f; break;
             case MAT_STANDUP: e = 0.45f; break;
             default: break;

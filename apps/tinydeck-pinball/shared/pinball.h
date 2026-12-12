@@ -1,8 +1,13 @@
 // TinyDeck Pinball: the link between the two halves of the machine.
 //
 // The Cardputer runs the table: physics (2000 steps a second), the flippers, the rules, the sound and
-// the lower screen. The CYD draws the upper playfield, its lamps and the score display from what it is
-// told: the balls 500 times a second, the lamps 60 times a second, the display when it changes.
+// the lower screen. The CYD (CYD-S3) draws the upper playfield, its lamps and the score display from what it
+// is told: the balls 500 times a second (it moves them on to the moment it draws them), the lamps 60 times a
+// second, the display when it changes. It sends back the fingers on its screen.
+//
+// The two screens are one table at their real sizes and places (as in Rollaway): the ball leaves the upper
+// screen through the gate (PB_GATE_L..R, straight above the Cardputer screen), goes on under the bezel for
+// the real gap, and comes out on the Cardputer screen right below where it went in.
 // Frame: A5 50 | type | len LE16 | payload | CRC16-CCITT LE (over type, len, payload), 2 Mbaud.
 #pragma once
 #include <stdint.h>
@@ -17,10 +22,16 @@ enum {
     PB_LAMPS = 0x03,   // pb_lamps_t
     PB_DMD = 0x04,     // pb_dmd_t
     PB_POP = 0x05,     // pb_pop_t: a score that floats up from where it was made
-    PB_CAL = 0x06,     // pb_cal_t: the screen-fitting pattern
     PB_REQ = 0x40,     // CYD -> Cardputer: I'm here, send everything
+    PB_TOUCH = 0x41,   // CYD -> Cardputer: pb_touch_t, when the fingers change (and every 20 ms while down)
     PB_FPS = 0x43,     // CYD -> Cardputer: u8 frames a second, u16 rects a frame, u16 us a frame
 };
+
+typedef struct {
+    uint8_t n;         // fingers down (0..2)
+    uint8_t pad;
+    int16_t x[2], y[2];   // the upper screen's pixels
+} pb_touch_t;
 
 typedef struct {
     int16_t x, y;      // 1/8 unit
@@ -57,11 +68,6 @@ typedef struct {
     uint8_t color;     // 0 white, 1 gold, 2 cyan, 3 pink
     uint8_t pad[3];
 } pb_pop_t;
-
-typedef struct {
-    float gap_mm, off_mm;
-    uint8_t on, pad[3];
-} pb_cal_t;
 
 static inline uint16_t pb_crc16(const uint8_t *p, int n, uint16_t c)
 {

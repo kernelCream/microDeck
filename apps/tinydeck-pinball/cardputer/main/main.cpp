@@ -1,8 +1,13 @@
 // TinyDeck Pinball: "Nebula", a pinball table across both screens of the TinyDeck.
 //
 //   Cardputer core 0   physics (2000 steps a second), flippers and keys, the rules, the link to the CYD
-//   Cardputer core 1   the lower screen (flippers), the sound
-//   CYD                the upper playfield, lamps and score display, drawn on both its cores (../cyd)
+//   Cardputer core 0   also the lower screen (flippers), below the physics
+//   Cardputer core 1   the sound
+//   CYD-S3             the upper playfield, lamps and score display (../cyd); fingers on it come back here
+//
+// The two screens are one table at their real sizes and places, fitted as in Rollaway (its G screen): the
+// ball leaves the upper screen through the gate straight above this screen, rolls on under the bezel for the
+// real gap, and comes out here right below where it went in.
 #include "tdk_return.h"
 #include "hw.h"
 #include "kbd.h"
@@ -33,19 +38,12 @@ static phys::Table T;
 static portMUX_TYPE s_view_mux = portMUX_INITIALIZER_UNLOCKED;
 static lower::View s_view;
 static volatile bool s_menu;          // a menu has the Cardputer's screen and keys
-static volatile bool s_cal;           // the screen-fitting pattern is up
 volatile uint32_t g_lower_frames, g_lower_us, g_lower_px;
 
 // ---------------------------------------------------------------- keys
 static const uint8_t LEFT_KEYS[] = {kbd::K_FN, kbd::K_SHIFT, kbd::K_CTRL, kbd::K_OPT, kbd::K_ALT, kbd::K_TAB, kbd::K_Q, kbd::K_A, kbd::K_Z, kbd::K_1};
 static const uint8_t RIGHT_KEYS[] = {kbd::K_ENTER, kbd::K_BS, kbd::K_BSLASH, kbd::K_QUOTE, kbd::K_SLASH, kbd::K_RBRACKET, kbd::K_LBRACKET,
                                      kbd::K_EQUAL, kbd::K_MINUS, kbd::K_SEMI, kbd::K_DOT, kbd::K_P, kbd::K_L, kbd::K_0};
-static float physics_gap()   // the ball crosses a shortened gap unless asked for the real one
-{
-    if (S.pad[0] == 1) return S.gap_mm;
-    float g = S.gap_mm * 0.4f;
-    return g < 6 ? (S.gap_mm < 6 ? S.gap_mm : 6) : g;
-}
 static bool any(uint64_t h, const uint8_t *k, int n)
 {
     for (int i = 0; i < n; i++) if (kbd::is_held(h, k[i])) return true;
@@ -58,6 +56,8 @@ static void physics_task(void *)
     TickType_t last = xTaskGetTickCount();
     uint32_t n = 0;
     bool space_was = false;
+    bool touch_pull = false;   // a finger on the top screen is drawing the plunger back
+    int touch_was = 0;
     float ax0 = 0, ay0 = 0, az0 = 0;
     bool imu_init = false;
     float shake_cool = 0;
@@ -75,9 +75,32 @@ static void physics_task(void *)
         kbd::poll();
         wire::poll();
         uint64_t h = kbd::held();
-        bool play = !s_menu && !s_cal && !game::paused();
+        bool play = !s_menu && !game::paused();
         bool L = play && any(h, LEFT_KEYS, sizeof LEFT_KEYS);
         bool R = play && any(h, RIGHT_KEYS, sizeof RIGHT_KEYS);
+        // fingers on the top screen: the left half flips the left flipper, the right half the right one; with
+        // a ball on the plunger a finger draws it back and letting go fires; in the attract show a tap starts
+        {
+            pb_touch_t tc = wire::touch();
+            bool in_play = play && game::mode() == game::M_PLAY;
+            if (!in_play && touch_pull) { touch_pull = false; T.pulling = false; T.pull = 0; }
+            // (only when no other ball is rolling: in multiball the fingers are for the flippers)
+            int rolling = 0;
+            for (const phys::Ball &b : T.ball)
+                if (b.mode == phys::BM_FREE && !(b.x > 561 && b.y > PB_PLUNGER_Y - 60)) rolling++;
+            if (in_play && tc.n && !touch_was && T.ball_on_plunger() && !T.pulling && !rolling) {
+                touch_pull = true;
+                T.pulling = true;
+                sound::play(sound::S_PULL, 0.5f);
+            }
+            if (touch_pull) {
+                if (!tc.n) { T.release_plunger(); touch_pull = false; }
+            } else if (in_play) {
+                for (int i = 0; i < tc.n && i < 2; i++) (tc.x[i] < 160 ? L : R) = true;
+            }
+            if (!tc.n && touch_was && play && game::mode() == game::M_ATTRACT) game::start_game();
+            touch_was = tc.n;
+        }
         T.flip(0, L);
         T.flip(1, R);
         bool cur[2] = {L, R};
@@ -158,10 +181,6 @@ static void physics_task(void *)
         if (game::dmd_changed() || n % 500 == 0 || all) wire::send(PB_DMD, &game::dmd(), sizeof(pb_dmd_t));
         pb_pop_t pp;
         while (game::next_pop(&pp)) wire::send(PB_POP, &pp, sizeof pp);
-        if ((n % 50 == 0) || all) {
-            pb_cal_t c = {S.gap_mm, S.off_mm, (uint8_t)(s_cal ? 1 : 0), {0, 0, 0}};
-            wire::send(PB_CAL, &c, sizeof c);
-        }
         // what the lower screen should show
         lower::View v;
         for (int i = 0; i < PB_MAXBALLS; i++) {
@@ -174,7 +193,7 @@ static void physics_task(void *)
         memcpy(v.lamp, game::lamp, sizeof v.lamp);
         v.gi = game::gi;
         v.ox = T.ox; v.oy = T.oy;
-        v.cal = s_cal;
+        v.cal = 0;
         portENTER_CRITICAL(&s_view_mux);
         s_view = v;
         portEXIT_CRITICAL(&s_view_mux);
@@ -277,7 +296,7 @@ void help()
         static const char *const L[][2] = {
             {"Left flipper", "Shift Fn Ctrl Tab Q A Z"}, {"Right flipper", "Enter Bksp / ' ; . P L"},
             {"Launch", "hold Space, let go"}, {"Nudge", "Space in play, or X / M"},
-            {"", "or shake (menu: on)"}, {"Menu", "` or the G0 button"},
+            {"Top screen", "halves flip; hold: launch"}, {"Menu", "` or the G0 button"},
             {"Lock 2 balls", "targets, then black hole"}, {"Lanes", "flippers move the lit lanes"},
         };
         for (int i = 0; i < 8; i++) {
@@ -288,48 +307,6 @@ void help()
     kbd::flush_events();
     kbd::Event e;
     while (!kbd::next_event(&e, 100)) {}
-}
-
-// fit the screens: line the patterns up across the gap
-void fit_screens()
-{
-    float gap0 = S.gap_mm, off0 = S.off_mm;
-    s_surf.end();
-    lower::redraw();
-    s_menu = false;
-    s_cal = true;
-    kbd::flush_events();
-    char a[32], b[32];
-    for (;;) {
-        snprintf(a, sizeof a, "GAP %.1f MM", S.gap_mm);
-        snprintf(b, sizeof b, "OFFSET %.1f MM LEFT", S.off_mm);
-        game::message(a, b, 2);
-        kbd::Event e;
-        if (!kbd::next_event(&e, 100)) continue;
-        bool changed = true;
-        if (e.nav == kbd::N_LEFT) S.off_mm += 0.25f;
-        else if (e.nav == kbd::N_RIGHT) S.off_mm -= 0.25f;
-        else if (e.nav == kbd::N_UP) S.gap_mm -= 0.5f;
-        else if (e.nav == kbd::N_DOWN) S.gap_mm += 0.5f;
-        else if (e.nav == kbd::N_OK) break;
-        else if (e.nav == kbd::N_BACK) { S.gap_mm = gap0; S.off_mm = off0; break; }
-        else changed = false;
-        if (S.gap_mm < 0) S.gap_mm = 0;
-        if (S.gap_mm > 45) S.gap_mm = 45;
-        if (S.off_mm < -15) S.off_mm = -15;
-        if (S.off_mm > 25) S.off_mm = 25;
-        if (changed) {
-            game::pause(true);
-            vTaskDelay(pdMS_TO_TICKS(4));
-            T.build(physics_gap(), S.off_mm);
-            game::pause(false);
-            sound::play(sound::S_BONUS_TICK, 0.6f);
-        }
-    }
-    s_cal = false;
-    game::message("SCREENS FITTED", "", 1.5f);
-    game::save_settings();
-    enter_menu();
 }
 
 void main_menu()
@@ -350,11 +327,8 @@ void main_menu()
     v.push_back({"Balls per game", [] { return std::to_string(S.balls); }, [](int) { S.balls = S.balls == 3 ? 5 : 3; }, nullptr});
     v.push_back({"Table speed", [] { return std::string(SPEED[S.speed % 3]); },
                  [](int d) { S.speed = (uint8_t)((S.speed + 3 + d) % 3); T.g = game::gravity(); }, nullptr});
-    v.push_back({"Gap crossing", [] { return std::string(S.pad[0] == 1 ? "Real" : "Short"); },
-                 [](int) { S.pad[0] = S.pad[0] == 1 ? 0 : 1; game::pause(true); vTaskDelay(pdMS_TO_TICKS(4)); T.build(physics_gap(), S.off_mm); game::pause(false); }, nullptr});
     v.push_back({"Shake to nudge", [] { return std::string(!imu::ok() ? "no sensor" : S.shake ? "On" : "Off"); }, [](int) { S.shake ^= 1; }, nullptr});
     v.push_back({"Tilt", [] { return std::string(SENS[S.tilt_sense % 3]); }, [](int d) { S.tilt_sense = (uint8_t)((S.tilt_sense + 3 + d) % 3); }, nullptr});
-    v.push_back({"Fit the screens", nullptr, nullptr, [] { fit_screens(); return false; }});
     v.push_back({"How to play", nullptr, nullptr, [] { help(); return false; }});
     v.push_back({"Clear high scores", nullptr, nullptr, [] {
         for (auto &h : game::hi) h.score = 0;
@@ -409,7 +383,8 @@ extern "C" void app_main(void)
     audio::init(32000);
     audio::set_volume(10);
     game::init(&T);
-    T.build(physics_gap(), S.off_mm);
+    T.build(S.gap_mm, S.off_mm);   // (the real gap: the ball takes as long under the bezel as it would)
+    ESP_LOGI("pinball", "screens: gap %.1f mm, offset %.1f mm (the art's gate fits %.1f, %.1f)", (double)S.gap_mm, (double)S.off_mm, (double)PB_DEF_GAP_MM, (double)PB_DEF_OFF_MM);
     sound::start();
     sound::volume(S.volume);
     sound::music_level(S.music);
@@ -417,7 +392,9 @@ extern "C" void app_main(void)
     lower::init();
     wire::start();
     xTaskCreatePinnedToCore(physics_task, "physics", 6144, nullptr, 20, nullptr, 0);
-    xTaskCreatePinnedToCore(render_task, "lower", 6144, nullptr, 5, nullptr, 1);
+    // the lower screen on core 0, under the physics (which takes a tenth of it): core 1's sound, made sample
+    // by sample, takes half of that one and would hold the screen back (ragged frames as the ball came down)
+    xTaskCreatePinnedToCore(render_task, "lower", 6144, nullptr, 5, nullptr, 0);
     ESP_LOGI("pinball", "free RAM %u B", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     for (;;) {
         kbd::Event ev;

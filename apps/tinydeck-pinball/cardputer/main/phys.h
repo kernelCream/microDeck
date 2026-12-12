@@ -49,7 +49,7 @@ struct Prim {        // a wall piece (segment) or a round thing (circle), in wor
 struct Table {
     Ball ball[PB_MAXBALLS];
     Flipper fl[2];
-    float g = 1350;            // units/s^2 down the table
+    float g = 1150;            // units/s^2 down the table (game::gravity() sets it)
     float ox = 0, oy = 0;      // where the lower screen's table sits
     // the plunger
     float pull = 0;            // 0..1 drawn back

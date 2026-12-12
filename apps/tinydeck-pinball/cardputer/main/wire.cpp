@@ -12,6 +12,7 @@ static constexpr uart_port_t PORT = UART_NUM_1;
 static bool s_up, s_want;
 static uint32_t s_heard;
 static int s_fps;
+static pb_touch_t s_touch;
 
 void start()
 {
@@ -49,6 +50,7 @@ void poll()
         if (!pb_feed(&ps, rx[i], &type, &p, &len)) continue;
         s_heard = hw::millis() | 1;
         if (type == PB_REQ) s_want = true;
+        else if (type == PB_TOUCH && len >= (int)sizeof(pb_touch_t)) memcpy(&s_touch, p, sizeof s_touch);
         else if (type == PB_FPS && len >= 1) {
             s_fps = p[0];
             static uint32_t last;
@@ -62,6 +64,11 @@ void poll()
     }
 }
 bool connected() { return s_heard && hw::millis() - s_heard < 3000; }
+pb_touch_t touch()
+{
+    if (!connected()) s_touch.n = 0;   // (a finger lifted while the link was down)
+    return s_touch;
+}
 int cyd_fps() { return connected() ? s_fps : 0; }
 bool wants_all() { bool w = s_want; s_want = false; return w; }
 

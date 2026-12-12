@@ -1,17 +1,29 @@
-// TinyDeck Pinball, the CYD side: the upper playfield of "Nebula".
+// TinyDeck Pinball, the top screen (CYD-S3): the upper playfield of "Nebula".
 //
 // The Cardputer runs the table and tells this screen where the balls are (500 times a second), how
-// bright each lamp is, and what the score display says. Core 0 listens; core 1 redraws only what changed:
-// the table's art comes from flash (painted on the PC: tools/art.py), each lamp blends between its off and
-// lit art, the balls are shaded steel, and the score display is an amber dot matrix along the top.
+// bright each lamp is, and what the score display says. Core 0 listens; core 1 redraws only what changed
+// (as Rollaway does): each changed rectangle is composed into one of two internal buffers while the other
+// goes to the panel by DMA. The table's art comes from flash (painted on the PC: tools/art.py), each lamp
+// blends between its off and lit art, the balls are shaded steel moved on from where they were last told
+// to the moment they're drawn, and the score display is an amber dot matrix along the top.
+//
+// Fingers: the left half holds the left flipper, the right half the right one (both at once with two
+// fingers); with a ball on the plunger, a finger draws it back and letting go fires; a tap starts a game.
 #include "tdk_return_cyd.h"
 #include <Arduino.h>
-#include <LovyanGFX.hpp>
+#include <Preferences.h>   // (for the board file: PlatformIO finds libraries from here)
+#include "cyd_s3_board.h"
+#include "esp_heap_caps.h"
 #include "pinball.h"
 #include "pbdraw.h"
 #include "art_top.h"
 
-#include "display.inc"
+class LGFX : public cyds3::Device {
+public:
+    LGFX() : cyds3::Device(80000000) {}
+};
+static LGFX tft;
+static cyds3::Link s3link;
 
 constexpr int W = 320, H = 240;
 constexpr float K = PB_TOP_PX;
@@ -25,7 +37,6 @@ static pb_balls_t s_balls;
 static uint32_t s_balls_at;   // micros() when they came
 static pb_lamps_t s_lamps;
 static pb_dmd_t s_dmd;
-static pb_cal_t s_cal;
 static volatile bool s_linked;
 static volatile uint32_t s_heard;
 struct Pop { float x, y; int32_t value; uint8_t color; float age; bool on; };
@@ -41,7 +52,7 @@ static void send(uint8_t type, const void *p, int n)
 
 static void linkTask(void *)
 {
-    pb_parser_t ps = {};
+    static pb_parser_t ps = {};
     uint32_t lastReq = 0;
     for (;;) {
         int n = 0;
@@ -53,13 +64,13 @@ static void linkTask(void *)
             uint8_t c = (uint8_t)Serial.read();
             tdk_home_feed(c);
             if (!pb_feed(&ps, c, &type, &p, &len)) continue;
+            s3link.heard();
             s_heard = millis();
             s_linked = true;
             portENTER_CRITICAL(&s_mux);
             if (type == PB_BALLS && len >= (int)sizeof(pb_balls_t)) { memcpy(&s_balls, p, sizeof s_balls); s_balls_at = micros(); }
             else if (type == PB_LAMPS && len >= (int)sizeof(pb_lamps_t)) memcpy(&s_lamps, p, sizeof s_lamps);
             else if (type == PB_DMD && len >= (int)sizeof(pb_dmd_t)) memcpy(&s_dmd, p, sizeof s_dmd);
-            else if (type == PB_CAL && len >= (int)sizeof(pb_cal_t)) memcpy(&s_cal, p, sizeof s_cal);
             else if (type == PB_POP && len >= (int)sizeof(pb_pop_t)) {
                 pb_pop_t pp;
                 memcpy(&pp, p, sizeof pp);
@@ -70,7 +81,10 @@ static void linkTask(void *)
             portEXIT_CRITICAL(&s_mux);
         }
         if (s_linked && millis() - s_heard > 3000) s_linked = false;
-        if (!s_linked && millis() - lastReq > 500) { lastReq = millis(); send(PB_REQ, nullptr, 0); }
+        if (!s_linked) {
+            s3link.try_other(Serial, PB_BAUD);   // nothing heard yet: maybe the wires are the other way round
+            if (millis() - lastReq > 500) { lastReq = millis(); send(PB_REQ, nullptr, 0); }
+        }
         if (!n) vTaskDelay(1);
     }
 }
@@ -197,8 +211,6 @@ static uint8_t s_lvl[LAMP_COUNT], s_lvl_old[LAMP_COUNT];
 static uint8_t s_gi = 15, s_gi_old = 255;
 static float s_spin, s_spin_old = -1;
 static float s_plunge, s_plunge_old = -1;
-static bool s_calon, s_calon_old;
-static float s_cal_ox, s_cal_oy;
 
 static inline void ball_rect(const DrawBall &b, int *x0, int *y0, int *x1, int *y1)
 {
@@ -311,23 +323,10 @@ static void compose(int x0, int y0, int w, int h, uint16_t *out)
             }
         }
     }
-    // the screen-fitting pattern
-    if (s_calon) {
-        float lx = s_cal_ox + PB_BOT_W / 2, ly = s_cal_oy + PB_BOT_H / 2;
-        for (int y = max(y0, DMD_PX); y < y0 + h; y++)
-            for (int x = x0; x < x0 + w; x++) {
-                float wx = (x + 0.5f) / K, wy = (y + 0.5f) / K;
-                float d1 = fabsf(wx - lx) * K;
-                float d2 = fabsf((wx - lx) * 0.83205f + (wy - ly) * 0.5547f) * K;
-                uint16_t &o = out[(y - y0) * w + (x - x0)];
-                if (d1 < 0.8f) o = 0xFFE0;
-                else if (d2 < 0.8f) o = 0x07FF;
-            }
-    }
 }
 
 static uint16_t *s_buf[2];
-constexpr int BUFPX = 320 * 24;
+constexpr int BUFPX = 320 * 40;
 static int s_cur;
 static uint32_t s_px_frame;
 static void push_rect(const Rect &r)
@@ -362,15 +361,28 @@ static void waiting_screen()
     tft.waitDMA();
 }
 
+// ---------------------------------------------------------------- fingers
+static void poll_touch()
+{
+    static int was;
+    static uint32_t last;
+    cyds3::Touch t = cyds3::read_touch(tft);
+    bool moved = t.n != was;
+    if (!moved && !t.n) return;
+    if (!moved && millis() - last < 20) return;
+    pb_touch_t m = {};
+    m.n = (uint8_t)t.n;
+    for (int i = 0; i < t.n && i < 2; i++) m.x[i] = (int16_t)t.x[i], m.y[i] = (int16_t)t.y[i];
+    send(PB_TOUCH, &m, sizeof m);
+    was = t.n;
+    last = millis();
+}
+
 void setup()
 {
     setCpuFrequencyMhz(240);
-    Serial.setRxBufferSize(4096);
-    Serial.begin(PB_BAUD);
-    tft.init();
-    tft.setRotation(3);
-    tft.setBrightness(190);
-    pickDisplaySpeed();
+    s3link.begin(Serial, PB_BAUD, 4096);
+    cyds3::begin(tft, 190);
     for (auto &b : s_buf) b = (uint16_t *)heap_caps_malloc(BUFPX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_dmdspr.setColorDepth(8);
     s_dmdspr.createSprite(DW, DH);
@@ -423,6 +435,7 @@ void loop()
         delay(5);
         return;
     }
+    poll_touch();
     uint32_t t0 = micros();
     // what to draw now
     pb_balls_t bs;
@@ -433,9 +446,6 @@ void loop()
     memcpy(s_lvl, s_lamps.level, sizeof s_lvl);
     s_gi = s_lamps.gi;
     dm = s_dmd;
-    s_calon = s_cal.on;
-    s_cal_ox = PB_TOP_W / 2 - s_cal.off_mm * PB_UNITS_PER_MM - PB_BOT_W / 2;
-    s_cal_oy = PB_TOP_H + s_cal.gap_mm * PB_UNITS_PER_MM;
     Pop fresh[8];
     int nfresh = 0;
     while (s_pin_r != s_pin_w && nfresh < 8) { fresh[nfresh++] = s_pops_in[s_pin_r & 7]; s_pin_r = s_pin_r + 1; }
@@ -447,8 +457,8 @@ void loop()
         if (s_pops[slot].on) add_rect((int)s_pops[slot].x - 34, (int)s_pops[slot].y - 6, (int)s_pops[slot].x + 34, (int)s_pops[slot].y + 7);
         make_pop(s_pops[slot], fresh[f]);
     }
-    float age = (now_us - at) / 1e6f;
-    if (age > 0.01f) age = 0.01f;
+    float age = (now_us - at) / 1e6f;   // (told 500 times a second: a few ms at most, unless the link stalls)
+    if (age > 0.03f) age = 0.03f;
     s_spin = bs.spinner / 65536.0f;
     s_plunge = bs.plunger / 1000.0f;
     // the balls, moved on to this moment, with faint trails when they fly
@@ -467,7 +477,7 @@ void loop()
         s_db[s_ndb++] = {x * K, y * K, 1.0f};
     }
     // what changed
-    if (s_gi != s_gi_old || s_calon != s_calon_old) add_rect(0, 0, W, H);
+    if (s_gi != s_gi_old) add_rect(0, 0, W, H);
     else {
         for (int i = 0; i < s_ndb_old; i++) { int a, b, c, d; ball_rect(s_db_old[i], &a, &b, &c, &d); add_rect(a, b, c, d); }
         for (int i = 0; i < s_ndb; i++) { int a, b, c, d; ball_rect(s_db[i], &a, &b, &c, &d); add_rect(a, b, c, d); }
@@ -495,7 +505,6 @@ void loop()
     s_gi_old = s_gi;
     s_spin_old = s_spin;
     s_plunge_old = s_plunge;
-    s_calon_old = s_calon;
     if (s_nr) { frames++; busy_us += micros() - t0; }
     else delayMicroseconds(300);
     if (now - lastFps >= 2000) {

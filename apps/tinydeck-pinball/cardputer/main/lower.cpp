@@ -15,6 +15,11 @@ const float K = PB_BOT_PX;   // pixels per world unit
 const int W = BOT_W, H = BOT_H;
 const float BALLR = PB_BALL_R * K;
 uint16_t *s_buf[2];
+// The table as it looks now (the art with its lamps lit and the general light), in internal RAM: a frame
+// copies from here, and only the parts whose lamps change are worked out again from the art in flash
+// (reading the art from flash for every pixel of every frame made the screen slow while the sound played).
+uint16_t *s_base;
+uint8_t s_base_lamp[LAMP_COUNT], s_base_gi = 255;
 const int BUFPX = 240 * 40;
 int s_cur;
 bool s_full = true;
@@ -86,16 +91,17 @@ inline float flip_dist(const Fp &f, float x, float y, float *rr, float *ex, floa
     return sqrtf(*ex * *ex + *ey * *ey) - *rr;
 }
 
-void compose(const View &v, int x0, int y0, int w, int h, uint16_t *out)
+// the table with these lamps, into s_base (rows y0..y1, columns x0..x1)
+void base_rect(const View &v, int x0, int y0, int x1, int y1)
 {
     int lk[LAMP_COUNT];
     for (int i = 0; i < LAMP_COUNT; i++) lk[i] = v.lamp[i] * 32 / 15;
     int gk = 8 + v.gi * 24 / 15;
-    for (int y = 0; y < h; y++) {
-        const uint16_t *bg = BOT_BG + (y0 + y) * W + x0, *li = BOT_LIT + (y0 + y) * W + x0;
-        const uint8_t *mp = BOT_MAP + (y0 + y) * W + x0;
-        uint16_t *o = out + y * w;
-        for (int x = 0; x < w; x++) {
+    for (int y = y0; y < y1; y++) {
+        const uint16_t *bg = BOT_BG + y * W, *li = BOT_LIT + y * W;
+        const uint8_t *mp = BOT_MAP + y * W;
+        uint16_t *o = s_base + y * W;
+        for (int x = x0; x < x1; x++) {
             uint16_t c = bg[x];
             int m = mp[x];
             if (m && lk[m]) c = pb_mix(c, li[x], lk[m]);
@@ -103,6 +109,29 @@ void compose(const View &v, int x0, int y0, int w, int h, uint16_t *out)
             o[x] = c;
         }
     }
+}
+// bring s_base up to date with the lamps: returns true if it all changed (the light), else adds the lamps' rects
+bool base_update(const View &v)
+{
+    if (v.gi != s_base_gi) {
+        base_rect(v, 0, 0, W, H);
+        memcpy(s_base_lamp, v.lamp, sizeof s_base_lamp);
+        s_base_gi = v.gi;
+        return true;
+    }
+    for (int l = 1; l < LAMP_COUNT; l++) {
+        if (v.lamp[l] == s_base_lamp[l]) continue;
+        s_base_lamp[l] = v.lamp[l];
+        const uint16_t *r = BOT_LAMP_RECT[l];
+        if (!r[2]) continue;
+        base_rect(v, r[0], r[1], r[2], r[3]);
+    }
+    return false;
+}
+
+void compose(const View &v, int x0, int y0, int w, int h, uint16_t *out)
+{
+    for (int y = 0; y < h; y++) memcpy(out + y * w, s_base + (y0 + y) * W + x0, w * 2);
     Fp fp[2] = {flip_px(0, v.fa[0]), flip_px(1, v.fa[1])};
     // shadows first (flippers and balls), then the things themselves
     for (int i = 0; i < 2; i++) {
@@ -223,6 +252,7 @@ void push_rect(const View &v, int x0, int y0, int x1, int y1)
 void init()
 {
     for (auto &b : s_buf) b = (uint16_t *)heap_caps_malloc(BUFPX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    s_base = (uint16_t *)heap_caps_malloc(W * H * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     s_full = true;
 }
 void redraw() { s_full = true; }
@@ -251,11 +281,12 @@ int frame(const View &v)
         }
         s_db[s_ndb++] = {x, y, 1.0f};
     }
-    // a ball that hasn't moved needs no redraw
+    // a ball that hasn't moved (since it was last drawn) needs no redraw
     bool same = s_ndb == s_ndb_old;
     for (int i = 0; same && i < s_ndb; i++) same = fabsf(s_db[i].x - s_db_old[i].x) < 0.05f && fabsf(s_db[i].y - s_db_old[i].y) < 0.05f;
     s_nr = 0;
-    if (s_full || !s_have_last || v.cal != s_last.cal || v.gi != s_last.gi || v.ox != s_last.ox || v.oy != s_last.oy) {
+    bool all_new = base_update(v);   // (the lamps into the table copy first)
+    if (all_new || s_full || !s_have_last || v.cal != s_last.cal || v.gi != s_last.gi || v.ox != s_last.ox || v.oy != s_last.oy) {
         add_rect(0, 0, W, H);
         s_full = false;
     } else {
@@ -273,8 +304,13 @@ int frame(const View &v)
     }
     s_last = v;
     s_have_last = true;
-    memcpy(s_db_old, s_db, sizeof s_db);
-    s_ndb_old = s_ndb;
+    // where the balls are drawn now: only when they were (a ball creeping under the threshold, checked a
+    // thousand times a second, was never drawn; then its old place was taken for where it last was, and the
+    // image it left behind stayed)
+    if (!same || s_nr) {
+        memcpy(s_db_old, s_db, sizeof s_db);
+        s_ndb_old = s_ndb;
+    }
     s_px = 0;
     if (!s_nr) return 0;
     lcd::lock();
