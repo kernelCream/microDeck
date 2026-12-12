@@ -20,3 +20,15 @@ static inline void tdk_home_feed(uint8_t c)
         }
     } else k = c == '!' ? 1 : 0;
 }
+
+// Started from one of Home's slots: the next start (power on, a crash) goes to Home, not straight back
+// here: at power on, the screen would show this app until the Cardputer's Home sent it back. (Home
+// points the CYD at an app each time it starts one.)
+static inline bool tdk_boot_home_next()
+{
+    const esp_partition_t *home = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (home && run && home != run && esp_ota_get_boot_partition() != home) esp_ota_set_boot_partition(home);
+    return true;
+}
+static const bool tdk_boot_home_next_done = tdk_boot_home_next();

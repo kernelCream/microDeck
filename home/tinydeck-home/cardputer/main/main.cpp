@@ -76,6 +76,7 @@ static void fit_screen(Page *incoming)
     bool heavy = incoming && incoming->heavy();
     for (Page *q : s_stack) heavy |= q->heavy();
     s_screen.set_full(!heavy);
+    if (heavy) lcd::release_frame_buffers();   // (the whole-frame push's pieces: made again when it's back)
 }
 static std::vector<Page *> s_dead;
 static bool s_changed = true;
@@ -215,7 +216,7 @@ extern "C" void app_main(void)
             if (m.type == L_TOUCH && m.len >= 3) {
                 s_idle = 0;
                 if (s_saver) saver_wake();
-                else if (m.data[0] == p->page_id()) p->touch(m.data[1], m.data[2]);
+                else if (m.data[0] == p->page_id()) { p->touch(m.data[1], m.data[2]); sync_t = 0; }   // the CYD hears back at once
             }
             else if (m.type == L_SD_ACK) sdapps::from_cyd(m);
             else net::from_cyd(m);
@@ -239,7 +240,7 @@ extern "C" void app_main(void)
             p->sync(false);
             sync_t = 0.2f;
         }
-        if (!s_saver && lnk::take_req()) { lnk::page(p->page_id()); p->sync(true); }
+        if (!s_saver && lnk::take_req()) { home_send_list(); lnk::page(p->page_id()); p->sync(true); }   // the CYD (re)started: the home list too
         sample_t -= dt;
         if (sample_t <= 0) { sample_t = 1; sys::sample(); }
         // draw (only bands that changed are sent to the panel)
@@ -251,6 +252,18 @@ extern "C" void app_main(void)
         nav::reap();
         frames++;
         // ~60 fps while something moves, ~20 otherwise
-        vTaskDelay(pdMS_TO_TICKS(p->animating() || s_toast_t > 0 ? 12 : 45));
+        // while something moves: the next frame at once (a frame is ~10 ms to draw and send); ~20 fps otherwise
+        bool moving = p->animating() || s_toast_t > 0;
+        {
+            static uint32_t n, busy, t0;
+            uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+            if (moving) { n++; busy += (uint32_t)(esp_timer_get_time() - r0); }
+            if (ms - t0 > 3000) {
+                if (n > 10) ESP_LOGI("ui", "moving: %u fps, a frame takes %u ms", (unsigned)(n * 1000 / (ms - t0)), (unsigned)(busy / n / 1000));
+                n = busy = 0;
+                t0 = ms;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(moving ? 1 : 45));
     }
 }

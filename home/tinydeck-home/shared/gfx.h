@@ -7,6 +7,7 @@
 #include <LovyanGFX.hpp>
 #include <functional>
 #include <stdint.h>
+#include <string.h>
 
 using lgfx::IFont;
 namespace F = lgfx::fonts;
@@ -95,6 +96,24 @@ static inline int text_w(LGFX_Sprite *s, const char *t, const IFont *f)
     return s->textWidth(t);
 }
 
+// A whole frame's own way to the panel (the Cardputer: in step with the panel's refresh, so nothing is
+// shown half-drawn). Returns false to leave it to the usual push. Unset everywhere else.
+typedef bool (*GfxFramePusher)(LGFX_Device *dev, const void *px, int w, int h);
+inline GfxFramePusher &gfx_frame_pusher()
+{
+    static GfxFramePusher f = nullptr;
+    return f;
+}
+
+// Called with every band a Screen sends (rows y .. y + h, panel byte order): a test build keeps a copy
+// of the screen with it (the CYD-C5's screenshots over USB). Unset everywhere else.
+typedef void (*GfxPushHook)(int y, int w, int h, const void *px);
+inline GfxPushHook &gfx_push_hook()
+{
+    static GfxPushHook f = nullptr;
+    return f;
+}
+
 class Screen {
 public:
     Screen(int w, int h, int band) : _w(w), _h(h), _band(band), _small(band) {}
@@ -108,9 +127,47 @@ public:
         _spr.setPsram(false);
         return alloc(full);
     }
+    // Bands by DMA, double-buffered (the CYD-C5, one core): a band goes to the panel by DMA from one
+    // internal buffer while the next is drawn into the other, so drawing and sending overlap. Unchanged
+    // bands are not sent. The caller holds the bus (dev->startWrite()) for good.
+    bool begin_double(LGFX_Device *dev, int band = 48)
+    {
+        _dev = dev;
+        for (auto &sp : _two) {
+            sp.setColorDepth(16);
+            sp.setPsram(false);
+            if (!sp.createSprite(_w, band)) return begin(dev);
+        }
+        _spr.setColorDepth(16);
+        _spr.setBuffer(_two[0].getBuffer(), _w, band, 16);   // sprite() for callers that measure text
+        _band = _small = band;
+        _double = true;
+        return true;
+    }
+    // Whole frames (the CYD-S3, two cores and 8 MB of PSRAM). Drawing stays in a fast internal strip (PSRAM is
+    // ~3.5x slower to draw into); each strip that differs from what the frame being built holds is copied into
+    // it (two full frames, a and b, in PSRAM). When the frame is done, sink(frame, mask, band) sends the strips
+    // in mask (those that differ from the panel) and returns at once: the other core sends them. It must first
+    // wait for the frame before to be sent, so the one built next is free. The panel only ever gets whole
+    // frames: never half of one and half of the next.
+    typedef void (*FrameSink)(const uint16_t *frame, uint32_t mask, int band);
+    bool begin_frames(LGFX_Device *dev, void *a, void *b, FrameSink sink, int band = 48)
+    {
+        _dev = dev;
+        _spr.setColorDepth(16);
+        _spr.setPsram(false);
+        if (!_spr.createSprite(_w, band)) return false;
+        _band = _small = band;
+        _frame[0] = (uint16_t *)a, _frame[1] = (uint16_t *)b;
+        _sink = sink;
+        return true;
+    }
+    // the frame on the panel now (whole-frame mode), for screenshots; null otherwise
+    const uint16_t *shown() const { return _sink && _sent ? _frame[_back ^ 1] : nullptr; }
     // switch between the whole frame and bands (a page that needs the memory asks for bands)
     bool set_full(bool full)
     {
+        if (_double || _sink) return true;
         if (full == (_band == _h) && _spr.getBuffer()) return true;
         _spr.deleteSprite();
         invalidate();
@@ -118,7 +175,7 @@ public:
     }
     bool full() const { return _band == _h; }
     void end() { _spr.deleteSprite(); invalidate(); }
-    void invalidate() { for (auto &h : _hash) h = 0; }
+    void invalidate() { for (auto &h : _hash) h = 0; }   // (the frames' own copies stay: they are what they say)
     LGFX_Sprite *sprite() { return &_spr; }
     LGFX_Device *device() { return _dev; }
     int width() const { return _w; }
@@ -129,6 +186,49 @@ public:
     {
         if (!_dev || !_spr.getBuffer()) return 0;
         gfx_frame()++;
+        if (_sink) {
+            uint16_t *fr = _frame[_back];
+            uint32_t mask = 0;
+            for (int b = 0; b * _band < _h && b < MAXB; b++) {
+                int by = b * _band, bh = by + _band > _h ? _h - by : _band;
+                _spr.fillScreen(col::BG);
+                Gfx g{&_spr, by};
+                draw(g);
+                uint32_t hv = hash(bh);
+                if (_held[_back][b] != hv) {   // this frame's copy of the strip is out of date
+                    memcpy(fr + by * _w, _spr.getBuffer(), (size_t)_w * bh * 2);
+                    _held[_back][b] = hv;
+                }
+                if (force || _hash[b] != hv) mask |= 1u << b, _hash[b] = hv;
+            }
+            if (!mask) return 0;   // nothing new for the panel: this frame stays the one to build
+            _sink(fr, mask, _band);
+            _back ^= 1;
+            _sent = true;
+            return __builtin_popcount(mask);
+        }
+        if (_double) {
+            int sent = 0;
+            for (int b = 0; b * _band < _h; b++) {
+                int by = b * _band, bh = by + _band > _h ? _h - by : _band;
+                // the buffer not being sent: its own last DMA was waited for before the other was sent
+                LGFX_Sprite &sp = _two[_back];
+                sp.fillScreen(col::BG);
+                Gfx g{&sp, by};
+                draw(g);
+                uint32_t hv = hash_of(sp.getBuffer(), bh);
+                if (!force && b < MAXB && _hash[b] == hv) continue;
+                if (b < MAXB) _hash[b] = hv;
+                if (lock) lock();
+                _dev->waitDMA();
+                _dev->pushImageDMA(0, by, _w, bh, (const lgfx::swap565_t *)sp.getBuffer());
+                if (unlock) unlock();
+                if (gfx_push_hook()) gfx_push_hook()(by, _w, bh, sp.getBuffer());
+                _back ^= 1;
+                sent++;
+            }
+            return sent;
+        }
         if (y1 > _h) y1 = _h;
         int sent = 0;
         for (int b = (y0 / _band); b * _band < y1; b++) {
@@ -141,8 +241,10 @@ public:
             if (!force && b < MAXB && _hash[b] == hv) continue;
             if (b < MAXB) _hash[b] = hv;
             if (lock) lock();
-            if (bh == _band) _spr.pushSprite(_dev, 0, by);
+            if (bh == _h && gfx_frame_pusher() && gfx_frame_pusher()(_dev, _spr.getBuffer(), _w, bh)) {}
+            else if (bh == _band) _spr.pushSprite(_dev, 0, by);
             else _dev->pushImage(0, by, _w, bh, (const lgfx::swap565_t *)_spr.getBuffer());
+            if (gfx_push_hook()) gfx_push_hook()(by, _w, bh, _spr.getBuffer());
             if (unlock) unlock();
             sent++;
         }
@@ -151,9 +253,10 @@ public:
 
 private:
     static const int MAXB = 32;
-    uint32_t hash(int rows)
+    uint32_t hash(int rows) { return hash_of(_spr.getBuffer(), rows); }
+    uint32_t hash_of(const void *buf, int rows)
     {
-        const uint32_t *p = (const uint32_t *)_spr.getBuffer();
+        const uint32_t *p = (const uint32_t *)buf;
         int n = _w * rows / 2;
         uint32_t h = 2166136261u;
         for (int i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
@@ -166,6 +269,13 @@ private:
         return _spr.createSprite(_w, _band) != nullptr;
     }
     int _w, _h, _band, _small = 15;
+    LGFX_Sprite _two[2];
+    int _back = 0;
+    bool _double = false;
+    FrameSink _sink = nullptr;
+    bool _sent = false;
+    uint16_t *_frame[2] = {};
+    uint32_t _held[2][MAXB] = {};   // per frame: the hash of each strip it holds
     LGFX_Device *_dev = nullptr;
     LGFX_Sprite _spr;
     uint32_t _hash[MAXB] = {};

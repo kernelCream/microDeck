@@ -1,11 +1,16 @@
-// Apps on the SD card. Each is a folder in /sd/tinydeck/apps:
-//     info.txt        name=..., tagline=..., about=...   (optional)
+// Apps on the SD card: every app but Home's own tools, since 2026-12-11 Flight, Groove and SnakeByte too.
+// Each is a folder in /sd/tinydeck/apps:
+//     info.txt        name=..., tagline=..., icon=... (map, note, book, chat, game, plane, ...), accent=#rrggbb
 //     cardputer.bin   the Cardputer's app image
-//     cyd.bin         the CYD's app image (optional)
-// The one picked is copied into the "sd" slot of both chips (the CYD's half over the link), then
-// both restart into it. The slot remembers what it holds, so the same app starts at once next time.
+//     cyd.bin         the classic CYD's half (optional); cyd-s3.bin the CYD-S3's, cyd-c5.bin the CYD-C5's
+// They show on the home screen with the tools. The one picked is copied into a slot of the Cardputer
+// ("maps" and "notes" keep those two; "sd" the rest) and its CYD half into the CYD (a CYD-S3 keeps the
+// three it ran last as well), then both restart into it. Each slot remembers what it holds, so an app
+// that's already there starts at once.
 //
 // And from the PC: tools/push.py sends files over USB straight onto the card (no need to take it out).
+#include <memory>
+#include <new>
 #include "app.h"
 #include "menu.h"
 #include "sdcard.h"
@@ -36,7 +41,8 @@ static const char *ROOT = "/sd/tinydeck/apps";
 
 namespace sdapps {
 
-struct App { std::string dir, name, tagline; long cp_size = 0, cyd_size = 0; };
+struct App { std::string dir, name, tagline; long cp_size = 0, cyd_size = 0; uint8_t icon = I_SD; uint16_t accent = 0; };
+static std::vector<App> s_apps;   // the card's apps, as the home screen lists them
 static QueueHandle_t s_ack;
 static volatile int s_usb_files;   // files received from the PC since the last look
 
@@ -79,31 +85,66 @@ static void scan(std::vector<App> &out)
                 while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
                 if (!s.compare(0, 5, "name=")) a.name = s.substr(5);
                 else if (!s.compare(0, 8, "tagline=")) a.tagline = s.substr(8);
+                else if (!s.compare(0, 5, "icon=")) { uint8_t ic = icon_named(s.c_str() + 5); if (ic != 0xFF) a.icon = ic, a.accent = a.accent ? a.accent : 1; }
+                else if (!s.compare(0, 8, "accent=") && s.size() >= 14) {
+                    unsigned v = (unsigned)strtoul(s.c_str() + 8 + (s[8] == '#'), nullptr, 16);
+                    a.accent = th::c565((v >> 16) & 255, (v >> 8) & 255, v & 255);
+                }
             }
             fclose(f);
+        }
+        // the known apps' look, where info.txt doesn't give one
+        if (const KnownApp *k = known_app(a.dir.c_str())) {
+            if (a.icon == I_SD) a.icon = k->icon;
+            if (a.accent <= 1) a.accent = k->accent;
+        }
+        if (a.accent <= 1) {   // a colour of its own, from its name
+            static const uint16_t C[] = {th::c565(10, 132, 255), th::c565(255, 159, 10), th::c565(48, 209, 88), th::c565(191, 90, 242),
+                                         th::c565(255, 55, 95), th::c565(100, 210, 255), th::c565(255, 204, 0)};
+            uint32_t h = 0;
+            for (char c : a.dir) h = h * 31 + (uint8_t)c;
+            a.accent = C[h % 7];
         }
         out.push_back(a);
     }
     closedir(d);
-    std::sort(out.begin(), out.end(), [](const App &x, const App &y) { return strcasecmp(x.name.c_str(), y.name.c_str()) < 0; });
+    auto rank = [](const App &a) { return !strcasecmp(a.dir.c_str(), "Maps") ? 0 : !strcasecmp(a.dir.c_str(), "Notes") ? 1 : 2; };
+    std::sort(out.begin(), out.end(), [&](const App &x, const App &y) {
+        if (rank(x) != rank(y)) return rank(x) < rank(y);
+        return strcasecmp(x.name.c_str(), y.name.c_str()) < 0;
+    });
+}
+
+// the Cardputer's slot for an app: Maps and Notes have their own, the rest share "sd"
+static const char *slot_for(const std::string &dir)
+{
+    if (!strcasecmp(dir.c_str(), "Maps")) return "maps";
+    if (!strcasecmp(dir.c_str(), "Notes")) return "notes";
+    return "sd";
+}
+static const esp_partition_t *part_for(const std::string &dir)
+{
+    const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, slot_for(dir));
+    return p ? p : esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "sd");
 }
 
 // what the slot holds: size and CRC of the image last written there
 struct Held { uint32_t size, crc; char dir[32]; };
-static bool held(Held *h)
+static std::string held_key(const esp_partition_t *p) { return std::string("cp_") + p->label; }   // a key per slot
+static bool held(const esp_partition_t *p, Held *h)
 {
     nvs_handle_t n;
     if (nvs_open("sdapps", NVS_READONLY, &n) != ESP_OK) return false;
     size_t len = sizeof *h;
-    bool ok = nvs_get_blob(n, "cp", h, &len) == ESP_OK && len == sizeof *h;
+    bool ok = nvs_get_blob(n, held_key(p).c_str(), h, &len) == ESP_OK && len == sizeof *h;
     nvs_close(n);
     return ok;
 }
-static void set_held(const Held &h)
+static void set_held(const esp_partition_t *p, const Held &h)
 {
     nvs_handle_t n;
     if (nvs_open("sdapps", NVS_READWRITE, &n) != ESP_OK) return;
-    nvs_set_blob(n, "cp", &h, sizeof h);
+    nvs_set_blob(n, held_key(p).c_str(), &h, sizeof h);
     nvs_commit(n);
     nvs_close(n);
 }
@@ -111,10 +152,12 @@ static bool file_crc(const std::string &p, uint32_t *size, uint32_t *crc)
 {
     FILE *f = fopen(p.c_str(), "rb");
     if (!f) return false;
-    static uint8_t buf[4096];
+    std::unique_ptr<uint8_t[]> bp(new (std::nothrow) uint8_t[4096]);   // (only while it runs)
+    uint8_t *buf = bp.get();
+    if (!buf) { fclose(f); return false; }
     uint32_t c = 0, n = 0;
     size_t got;
-    while ((got = fread(buf, 1, sizeof buf, f)) > 0) { c = esp_rom_crc32_le(c, buf, got); n += got; }
+    while ((got = fread(buf, 1, 4096, f)) > 0) { c = esp_rom_crc32_le(c, buf, got); n += got; }
     fclose(f);
     *size = n;
     *crc = c;
@@ -143,7 +186,7 @@ static bool copy_cardputer(Job &j, const esp_partition_t *part)
     Held h;
     uint8_t magic = 0;
     esp_partition_read(part, 0, &magic, 1);
-    if (held(&h) && h.size == size && h.crc == crc && magic == 0xE9) { ESP_LOGI(TAG, "cp: already in the slot"); j.pct = 100; return true; }   // already there
+    if (held(part, &h) && h.size == size && h.crc == crc && magic == 0xE9) { ESP_LOGI(TAG, "cp: already in %s", part->label); j.pct = 100; return true; }   // already there
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) { snprintf(j.msg, sizeof j.msg, "can't open cardputer.bin"); return false; }
     esp_ota_handle_t oh;
@@ -152,11 +195,13 @@ static bool copy_cardputer(Job &j, const esp_partition_t *part)
     ESP_LOGI(TAG, "cp: ota_begin (erase) -> %s in %d ms", esp_err_to_name(be), ms_now() - t0);
     if (be != ESP_OK) { fclose(f); snprintf(j.msg, sizeof j.msg, "can't erase the slot"); return false; }
     t0 = ms_now();
-    static uint8_t buf[4096];
+    std::unique_ptr<uint8_t[]> bp(new (std::nothrow) uint8_t[4096]);   // (only while it runs)
+    uint8_t *buf = bp.get();
+    if (!buf) { fclose(f); snprintf(j.msg, sizeof j.msg, "not enough memory"); return false; }
     uint32_t done = 0;
     size_t got;
     bool ok = true;
-    while ((got = fread(buf, 1, sizeof buf, f)) > 0) {
+    while ((got = fread(buf, 1, 4096, f)) > 0) {
         if (esp_ota_write(oh, buf, got) != ESP_OK) { ok = false; break; }
         done += got;
         j.pct = (int)(done * 100ull / size);
@@ -166,26 +211,33 @@ static bool copy_cardputer(Job &j, const esp_partition_t *part)
     if (!ok || esp_ota_end(oh) != ESP_OK) { snprintf(j.msg, sizeof j.msg, "the image didn't check out"); return false; }
     Held nh = {size, crc, {0}};
     strncpy(nh.dir, j.app.dir.c_str(), sizeof nh.dir - 1);
-    set_held(nh);
+    set_held(part, nh);
     return true;
 }
 
 // A CYD half (an SD app's cyd.bin, or a built-in app's /tinydeck/cyd/<name>.bin) into the CYD's "sd"
 // slot. The CYD says at once when it already holds that image.
-static bool copy_cyd_file(const std::string &path, volatile int *pct_out, char *msg, size_t msgn)
+static bool copy_cyd_file(const std::string &path, volatile int *pct_out, char *msg, size_t msgn, const std::string &app = "")
 {
     struct { volatile int &pct; char *msg; } j{*pct_out, msg};
     uint32_t size, crc;
     if (!file_crc(path, &size, &crc)) { snprintf(j.msg, msgn, "can't read %s", path.c_str() + path.rfind('/') + 1); return false; }
     if (!lnk::cyd_alive()) { snprintf(j.msg, msgn, "the CYD isn't answering"); return false; }
     xQueueReset(s_ack);
-    uint8_t b[8] = {(uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16), (uint8_t)(size >> 24),
-                    (uint8_t)crc, (uint8_t)(crc >> 8), (uint8_t)(crc >> 16), (uint8_t)(crc >> 24)};
+    uint8_t b[8 + 1 + 31] = {(uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16), (uint8_t)(size >> 24),
+                             (uint8_t)crc, (uint8_t)(crc >> 8), (uint8_t)(crc >> 16), (uint8_t)(crc >> 24)};
+    int bn = 8;
+    if (!app.empty()) {   // the app's folder: a CYD-S3 keeps Maps and Notes in slots of their own, the rest in its cache
+        int k = (int)std::min<size_t>(app.size(), 31);
+        b[bn++] = (uint8_t)k;
+        memcpy(b + bn, app.data(), k);
+        bn += k;
+    }
     Ack a;
     bool got = false;
     for (int t = 0; t < 3 && !got; t++) {
         int t0 = ms_now();
-        lnk::send(L_SD_BEGIN, b, 8);
+        lnk::send(L_SD_BEGIN, b, bn);
         got = wait_ack(&a, 15000);   // it erases first
         ESP_LOGI(TAG, "cyd: BEGIN try %d (%u B) -> %s status %d off %u in %d ms", t, (unsigned)size, got ? "ack" : "nothing", got ? a.status : -1, got ? (unsigned)a.off : 0, ms_now() - t0);
     }
@@ -236,7 +288,8 @@ static bool copy_cyd_file(const std::string &path, volatile int *pct_out, char *
 
 static bool copy_cyd(Job &j)
 {
-    return copy_cyd_file(std::string(ROOT) + "/" + j.app.dir + "/cyd.bin", &j.pct, j.msg, sizeof j.msg);
+    // the classic CYD's half is cyd.bin, the CYD-C5's cyd-c5.bin
+    return copy_cyd_file(std::string(ROOT) + "/" + j.app.dir + "/" + cyd_dir(lnk::cyd_kind()) + ".bin", &j.pct, j.msg, sizeof j.msg, j.app.dir);
 }
 
 bool send_cyd_half(const char *path, volatile int *pct, char *msg, size_t msgn)
@@ -247,11 +300,13 @@ bool send_cyd_half(const char *path, volatile int *pct, char *msg, size_t msgn)
 static void job_task(void *arg)
 {
     Job &j = *(Job *)arg;
-    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "sd");
+    const esp_partition_t *part = part_for(j.app.dir);
     bool ok = part != nullptr;
-    ESP_LOGI(TAG, "install %s: cp %ld B, cyd %ld B, cyd alive %d", j.app.dir.c_str(), j.app.cp_size, j.app.cyd_size, lnk::cyd_alive());
-    if (!ok) snprintf(j.msg, sizeof j.msg, "this TinyDeck has no \"sd\" slot");
+    ESP_LOGI(TAG, "install %s into %s: cp %ld B, cyd %ld B, cyd alive %d", j.app.dir.c_str(), part ? part->label : "-", j.app.cp_size, j.app.cyd_size, lnk::cyd_alive());
+    if (!ok) snprintf(j.msg, sizeof j.msg, "this TinyDeck has no slot for apps");
     if (ok) { j.stage = 1; j.pct = 0; ok = copy_cardputer(j, part); }
+    // the half for the CYD that is attached (cyd.bin or cyd-c5.bin): an app without one runs alone
+    j.app.cyd_size = file_size(std::string(ROOT) + "/" + j.app.dir + "/" + cyd_dir(lnk::cyd_kind()) + ".bin");
     if (ok && j.app.cyd_size > 0) { j.cyd_side = true; j.stage = 2; j.pct = 0; ok = copy_cyd(j); }
     if (ok) j.stage = 3;
     else j.stage = 9;
@@ -261,20 +316,22 @@ static void job_task(void *arg)
     vTaskDelete(nullptr);
 }
 
-static void start_it(bool cyd_side)
+static void start_it(bool cyd_side, const std::string &name, const std::string &dir)
 {
-    const esp_partition_t *part = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "sd");
+    const esp_partition_t *part = part_for(dir);
     if (!part) return;
+    // no half for this CYD: tell it, so it says the app runs below rather than "waiting for the Cardputer"
+    if (!cyd_side && lnk::cyd_alive()) for (int t = 0; t < 3; t++) { lnk::send(L_ALONE, name.data(), (int)std::min<size_t>(name.size(), 40)); vTaskDelay(pdMS_TO_TICKS(20)); }
     // the CYD first (it answers when it's ready), then this chip
     ESP_LOGI(TAG, "starting the sd slot (cyd side %d, alive %d)", cyd_side, lnk::cyd_alive());
     if (cyd_side && lnk::cyd_alive()) {
-        uint8_t a = A_SDAPPS;
+        uint8_t a = LAUNCH_SD;
         int got;
         lnk::take_launch_ok(&got);
         for (int t = 0; t < 15; t++) {
             lnk::send(L_LAUNCH, &a, 1);
             vTaskDelay(pdMS_TO_TICKS(100));
-            if (lnk::take_launch_ok(&got) && got == A_SDAPPS) break;
+            if (lnk::take_launch_ok(&got) && got == LAUNCH_SD) break;
         }
     }
     nvs_handle_t h;
@@ -324,7 +381,7 @@ public:
         else snprintf(b, sizeof b, "%s  %d%%\n\nThe first time takes a few seconds;\nafter that it starts at once.", ST[j.stage < 4 ? j.stage : 0], j.pct);
         if (strcmp(b, last_)) { strcpy(last_, b); set_body(b); }
         if (j.done && j.ok && !went_) { went_ = true; launched_at_ = t_; }
-        if (went_ && !started_ && t_ - launched_at_ > 0.4f) { started_ = true; start_it(j.cyd_side); toast(2, "Couldn't start it"); nav::pop(); }
+        if (went_ && !started_ && t_ - launched_at_ > 0.4f) { started_ = true; start_it(j.cyd_side, j.app.name, j.app.dir); toast(2, "Couldn't start it"); nav::pop(); }
     }
     bool animating() override { return true; }
     void draw(Gfx &g) override
@@ -339,7 +396,7 @@ public:
             if (k == 1 && !j.app.cyd_size) continue;
             g.text(8, y + 4, k ? "CYD" : "Cardputer", th::f_small(), th::DIM, lgfx::middle_left);
             g.fill(66, y, 166, 8, th::mix(th::BG, th::TEXT, 0.15f));
-            g.fill(66, y, 166 * pct / 100, 8, APPS[A_SDAPPS].accent);
+            g.fill(66, y, 166 * pct / 100, 8, j.app.accent);
         }
     }
 
@@ -353,7 +410,7 @@ private:
 
 class List : public MenuPage {
 public:
-    List() : MenuPage("SD Apps", I_SD, APPS[A_SDAPPS].accent) { rebuild(); on_tick = [this] { if (s_usb_files) { s_usb_files = 0; rebuild(); } }; }
+    List() : MenuPage("SD Apps", I_SD, th::c565(255, 179, 0)) { rebuild(); on_tick = [this] { if (s_usb_files) { s_usb_files = 0; rebuild(); } }; }
     void enter() override { rebuild(); MenuPage::enter(); }
     void rebuild()
     {
@@ -364,12 +421,12 @@ public:
             return;
         }
         scan(apps_);
-        Held h;
-        bool have = held(&h);
         for (auto &a : apps_) {
             MenuItem it;
             it.label = a.name;
-            bool ready = have && a.dir == h.dir;
+            Held h;
+            const esp_partition_t *p = part_for(a.dir);
+            bool ready = p && held(p, &h) && a.dir == h.dir;
             long kb = (a.cp_size + (a.cyd_size > 0 ? a.cyd_size : 0)) / 1024;
             std::string v = ready ? "ready" : std::to_string(kb) + " KB";
             it.value = [v] { return v; };
@@ -450,6 +507,33 @@ static void usb_task(void *)
     }
 }
 
+// ---------------------------------------------------------------- for the home screen
+static int s_gen;   // goes up with each look at the card
+void rescan() { scan(s_apps); s_gen++; }
+int generation() { return s_gen; }
+int count() { return (int)s_apps.size(); }
+const char *dir_of(int i) { return i >= 0 && i < (int)s_apps.size() ? s_apps[i].dir.c_str() : ""; }
+void describe(int i, HomeApp *h)
+{
+    memset(h, 0, sizeof *h);
+    if (i < 0 || i >= (int)s_apps.size()) return;
+    const App &a = s_apps[i];
+    snprintf(h->name, sizeof h->name, "%s", a.name.c_str());
+    snprintf(h->tagline, sizeof h->tagline, "%s", a.tagline.c_str());
+    h->icon = a.icon, h->cat = CAT_APPS, h->tool = HOME_SD, h->sd = (uint8_t)i, h->accent = a.accent;
+}
+Page *open(int i)
+{
+    if (i < 0 || i >= (int)s_apps.size()) return nullptr;
+    return new Install(s_apps[i]);
+}
+bool changed()   // files came from the PC since the last look
+{
+    if (!s_usb_files) return false;
+    s_usb_files = 0;
+    return true;
+}
+
 void start()
 {
     s_ack = xQueueCreate(16, sizeof(Ack));
@@ -462,6 +546,7 @@ void start()
         xTaskCreatePinnedToCore(usb_task, "usbrx", 6144, nullptr, 3, nullptr, 0);
     }
     ESP_LOGI(TAG, "SD %s", sdcard::mounted() ? "mounted" : "not found");
+    scan(s_apps);
 }
 }  // namespace sdapps
 

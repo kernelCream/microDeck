@@ -1,0 +1,17 @@
+# TinyDeck Home on the CYD-S3 (Hosyond ESP32-S3 2.8" IPS, 16 MB flash). Home is the factory app. The app
+# slots hold the CYD halves of SD apps (sent by the Cardputer as cyd-s3.bin): Maps and Notes in slots of
+# their own, any other in one of three slots kept as a cache of the apps run last (the one used longest ago
+# makes way), so going back to a recent app needs no copying. gbcart: GBDuo 2's cartridges. storage: a file
+# system for the top screen's own things (LittleFS: subtype 0x83, the PlatformIO tool predates the name).
+# 2026-12-11: from factory 3 MB + one 5 MB "sd" slot to this.
+# Name,    Type, SubType, Offset,    Size
+nvs,       data, nvs,     0x9000,    0x5000
+otadata,   data, ota,     0xe000,    0x2000
+factory,   app,  factory, 0x10000,   0x200000
+maps,      app,  ota_0,   0x210000,  0x100000
+notes,     app,  ota_1,   0x310000,  0x100000
+app0,      app,  ota_2,   0x410000,  0x200000
+app1,      app,  ota_3,   0x610000,  0x200000
+app2,      app,  ota_4,   0x810000,  0x200000
+gbcart,    data, 0x41,    0xA10000,  0x400000
+storage,   data, 0x83,    0xE10000,  0x1F0000

@@ -56,14 +56,24 @@ inline uint32_t signature(const Status &st)
 
 }  // namespace saver
 
-inline void cyd_draw_saver(Gfx &g, const Status &st)
+// A screen that stays up for hours drifts a few pixels each minute (too slowly to notice), round a
+// small loop, so no edge sits in one place on the glass: an IPS panel keeps a faint copy of a picture
+// that never moves.
+inline void burn_shift(uint32_t minutes, int *dx, int *dy)
+{
+    static const int8_t P[12][2] = {{0, 0}, {3, 1}, {6, 2}, {7, 5}, {6, 8}, {3, 9}, {0, 8}, {-3, 7}, {-6, 5}, {-7, 2}, {-6, -1}, {-3, -1}};
+    const int8_t *p = P[minutes % 12];
+    *dx = p[0], *dy = p[1] - 4;
+}
+
+inline void cyd_draw_saver(Gfx &g, const Status &st, int dx = 0, int dy = 0)
 {
     g.fill(0, 0, 320, 240, th::BG);
     char hm[8], date[40];
     fmt_clock(st, hm, sizeof hm, date, sizeof date);
     // the time: four digits on a grid around the colon, each centred in its cell
-    const int CELL = clockfont::HEIGHT * 68 / 100, COLON = clockfont::HEIGHT * 30 / 100, Y = 46;
-    const int x0 = 160 - (4 * CELL + COLON) / 2;
+    const int CELL = clockfont::HEIGHT * 68 / 100, COLON = clockfont::HEIGHT * 30 / 100, Y = 46 + dy;
+    const int x0 = 160 + dx - (4 * CELL + COLON) / 2;
     const int cells[5] = {x0, x0 + CELL, x0 + 2 * CELL, x0 + 2 * CELL + COLON, x0 + 3 * CELL + COLON};
     const char chars[5] = {hm[0], hm[1], ':', hm[3], hm[4]};
     for (int i = 0; i < 5; i++) {
@@ -73,13 +83,13 @@ inline void cyd_draw_saver(Gfx &g, const Status &st)
         saver::glyph_draw(g, *gl, cells[i] + (w - gl->adv) / 2, Y, i == 2 ? th::DIM : th::TEXT);
     }
     // the date
-    g.text(160, 172, date, th::f_title(), th::DIM, lgfx::middle_center);
+    g.text(160 + dx, 172 + dy, date, th::f_title(), th::DIM, lgfx::middle_center);
     // the battery: a slim glyph and the percentage, faint, at the foot
     if (st.battery >= 0) {
         char b[8];
         snprintf(b, sizeof b, "%d%%", st.battery);
-        int tw = g.textw(b, th::f_small()), w = 22 + 6 + tw, x = 160 - w / 2;
-        battery_glyph(g, x, 201, st.battery, st.charging);
-        g.text(x + 28, 206, b, th::f_small(), th::FAINT, lgfx::middle_left);
+        int tw = g.textw(b, th::f_small()), w = 22 + 6 + tw, x = 160 + dx - w / 2;
+        battery_glyph(g, x, 201 + dy, st.battery, st.charging);
+        g.text(x + 28, 206 + dy, b, th::f_small(), th::FAINT, lgfx::middle_left);
     }
 }

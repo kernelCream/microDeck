@@ -1,6 +1,10 @@
 // TinyDeck Code, the CYD: the editor's window. The Cardputer sends what to show (rows of code with
 // their colours, the tabs, the cursor, pop-ups) and, while a program runs, its drawing commands;
 // this side draws it all and sends back touches.
+//
+// Two boards: the classic CYD (ESP32-2432S028: resistive touch, link on P1) and the CYD-S3 (Hosyond
+// ESP32-S3 2.8" IPS, built for the esp32s3 target: capacitive touch FT6336 on I2C, the link on IO43/44
+// either way round, the panel set up as TinyDeck Home does, with what Home learned about it in NVS "cyds3").
 #include "ili9341.h"
 #include "code.h"
 #include "view.h"
@@ -19,6 +23,9 @@
 #include "freertos/semphr.h"
 #include <string.h>
 #include <stdlib.h>
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "driver/i2c_master.h"
+#endif
 
 static const uart_port_t PORT = UART_NUM_0;
 static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -40,6 +47,31 @@ static void tdk_home_feed(uint8_t c)
         }
     } else k = c == '!' ? 1 : 0;
 }
+
+// Started from one of Home's slots: the next start (power on, a crash) goes to Home, not straight back here
+static void tdk_boot_home_next()
+{
+    const esp_partition_t *home = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (home && run && home != run && esp_ota_get_boot_partition() != home) esp_ota_set_boot_partition(home);
+}
+
+// ---------------------------------------------------------------- the CYD-S3: what Home learned about it
+#if CONFIG_IDF_TARGET_ESP32S3
+static uint8_t s3_get(const char *key, uint8_t def)
+{
+    nvs_handle_t h;
+    uint8_t v = def;
+    if (nvs_open("cyds3", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, key, &v); nvs_close(h); }
+    return v;
+}
+static void s3_put(const char *key, uint8_t v)
+{
+    nvs_handle_t h;
+    if (nvs_open("cyds3", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, key, v); nvs_commit(h); nvs_close(h); }
+}
+static bool s_swap, s_swap_saved;   // the link's two pins the other way round (Home keeps the way that worked)
+#endif
 
 // ---------------------------------------------------------------- the link
 static SemaphoreHandle_t s_tx;
@@ -66,7 +98,12 @@ static void link_init()
     uc.source_clk = UART_SCLK_APB;
     uart_driver_install(PORT, 16384, 1024, 0, nullptr, 0);
     for (int i = 0; i < 5 && uart_param_config(PORT, &uc) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+#if CONFIG_IDF_TARGET_ESP32S3
+    uart_set_pin(PORT, s_swap ? 44 : 43, s_swap ? 43 : 44, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);   // TX, RX
+    gpio_set_pull_mode((gpio_num_t)(s_swap ? 43 : 44), GPIO_PULLUP_ONLY);
+#else
     uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+#endif
     uart_set_baudrate(PORT, CD_BAUD);
 }
 
@@ -88,6 +125,9 @@ static bool poll_link(int wait_ms, bool *flip)
             if (!cd_feed(&ps, rx[i], &type, &p, &len)) continue;
             s_frames_in++;
             s_heard_at = ms();
+#if CONFIG_IDF_TARGET_ESP32S3
+            if (!s_swap_saved) { s_swap_saved = true; if (s3_get("swap", 0) != s_swap) s3_put("swap", s_swap); }   // this way works
+#endif
             if (type == CD_BRIGHT && len >= 1) { lcd::backlight(p[0] * 100 / 255); continue; }
             bool f = false;
             if (vm_apply(M, type, p, len, &f)) changed = true;
@@ -102,6 +142,53 @@ static bool poll_link(int wait_ms, bool *flip)
     return changed;
 }
 
+// ---------------------------------------------------------------- touch
+#if CONFIG_IDF_TARGET_ESP32S3
+// FT6336 (capacitive) on I2C: SDA 16, SCL 15, INT 17, RST 18, at 0x38. Its axes are the panel's portrait
+// ones; turned the way LovyanGFX turns them for Home (rotation 3, the touch's offset 2): x = raw y,
+// y = 239 - raw x (turned round: x = 319 - raw y, y = raw x).
+static i2c_master_dev_handle_t s_ft;
+static bool s_flip;
+static void touch_begin()
+{
+    gpio_config_t g = {};
+    g.pin_bit_mask = 1ULL << 18;
+    g.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&g);
+    gpio_set_level(GPIO_NUM_18, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(GPIO_NUM_18, 1);
+    vTaskDelay(pdMS_TO_TICKS(150));
+    i2c_master_bus_config_t bc = {};
+    bc.i2c_port = I2C_NUM_0;
+    bc.sda_io_num = GPIO_NUM_16;
+    bc.scl_io_num = GPIO_NUM_15;
+    bc.clk_source = I2C_CLK_SRC_DEFAULT;
+    bc.glitch_ignore_cnt = 7;
+    bc.flags.enable_internal_pullup = true;
+    i2c_master_bus_handle_t bus;
+    if (i2c_new_master_bus(&bc, &bus) != ESP_OK) return;
+    i2c_device_config_t dc = {};
+    dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dc.device_address = 0x38;
+    dc.scl_speed_hz = 400000;
+    i2c_master_bus_add_device(bus, &dc, &s_ft);
+}
+static bool touch_xy(int *x, int *y)
+{
+    if (!s_ft) return false;
+    uint8_t reg = 0x02, d[5];
+    if (i2c_master_transmit_receive(s_ft, &reg, 1, d, 5, 20) != ESP_OK) return false;
+    int n = d[0] & 0x0F;
+    if (n < 1 || n > 2) return false;
+    int rx = (d[1] & 0x0F) << 8 | d[2], ry = (d[3] & 0x0F) << 8 | d[4];
+    if (rx > 239) rx = 239;
+    if (ry > 319) ry = 319;
+    *x = s_flip ? 319 - ry : ry;
+    *y = s_flip ? rx : 239 - rx;
+    return true;
+}
+#else
 // ---------------------------------------------------------------- touch (XPT2046, TinyDeck Groove's calibration)
 static const gpio_num_t T_CLK = GPIO_NUM_25, T_MOSI = GPIO_NUM_32, T_MISO = GPIO_NUM_39, T_CS = GPIO_NUM_33;
 static float cal[6];
@@ -145,6 +232,7 @@ static bool touch_xy(int *x, int *y)
     *y = sy < 0 ? 0 : sy > 239 ? 239 : sy;
     return true;
 }
+#endif
 static void touch_task(void *)
 {
     bool down = false;
@@ -180,7 +268,17 @@ static void draw()
 
 extern "C" void app_main()
 {
+    tdk_boot_home_next();
     s_tx = xSemaphoreCreateMutex();
+#if CONFIG_IDF_TARGET_ESP32S3
+    nvs_flash_init();
+    s_swap = s3_get("swap", 0);
+    s_flip = s3_get("flip", 0);
+    lcd::set_flip(s_flip);
+    lcd::set_vcom(s3_get("vcom", 0xBD));
+    link_init();
+    touch_begin();
+#else
     link_init();
     if (nvs_flash_init() == ESP_OK) {
         nvs_handle_t h;
@@ -198,6 +296,7 @@ extern "C" void app_main()
     g.mode = GPIO_MODE_INPUT;
     gpio_config(&g);
     gpio_set_level(T_CS, 1);
+#endif
 
     lcd::init();
     for (auto &b : bands) b = (uint16_t *)heap_caps_malloc(CD_W * BAND * 2, MALLOC_CAP_DMA);
@@ -224,6 +323,9 @@ extern "C" void app_main()
         else if (now - frames_at > 2000) {
             frames_at = now;
             xSemaphoreTake(s_tx, portMAX_DELAY);
+#if CONFIG_IDF_TARGET_ESP32S3
+            if (!s_swap_saved) s_swap = !s_swap;   // never heard: maybe the wires are the other way round
+#endif
             link_init();
             xSemaphoreGive(s_tx);
         }

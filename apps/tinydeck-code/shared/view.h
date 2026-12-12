@@ -31,3 +31,17 @@ void vm_band(const VModel &m, uint16_t *out, int y0, int y1, bool swap, uint32_t
 // shared layout: the tabs' x positions (n+1 entries) for these names
 int tab_layout(const char names[][24], int n, int active, int *x);
 int ui_text_w(const char *s, int font);   // font 0 S, 1 M, 2 B
+
+// Where a pop-up sits (both sides use it: the CYD to draw, the Cardputer to read taps)
+struct OvlGeom {
+    int x, y, w, h;          // the box
+    int list_y, rowh, n;     // its list: first row's top, row height, rows
+    int row_x, row_w;
+};
+OvlGeom ovl_geom(const CdOvl &o);
+// the confirm box's buttons: button k's x and width (labels: the buttons' names)
+void confirm_btn(const OvlGeom &g, const char *const *labels, int n, int k, int *bx, int *bw);
+constexpr int CONFIRM_BTN_H = 24;
+// the find box's keys (previous, next, close): 22 x 22 each, at the right of its first row
+constexpr int FIND_KEY = 22;
+inline int find_key_x(const OvlGeom &g, int k) { return g.x + g.w - 3 * FIND_KEY - 4 + k * FIND_KEY; }

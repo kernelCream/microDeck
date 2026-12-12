@@ -1,5 +1,11 @@
 // The CYD panel (ILI9341 on SPI2) and its touch controller (XPT2046, bit-banged), from TinyDeck Flight.
+// Built with CYD_C5 or CYD_S3, that board takes their place (lgfx_cyd_c5.h / lgfx_cyd_s3.h, same names).
 #pragma once
+#ifdef CYD_C5
+#include "lgfx_cyd_c5.h"
+#elif defined(CYD_S3)
+#include "lgfx_cyd_s3.h"
+#else
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <Preferences.h>
@@ -8,6 +14,9 @@
 #endif
 #define CYD_W 320
 #define CYD_H 240
+#define CYD_ROTATION 3
+#define CYD_BOARD_NAME "CYD ESP32-2432S028"
+#define CYD_BACKLIGHT(pct) ((uint8_t)((pct) * 255 / 100))
 
 class LGFX : public lgfx::LGFX_Device {
     lgfx::Panel_ILI9341 panel;
@@ -138,3 +147,12 @@ static bool touchXY(int *x, int *y)
     return true;
 }
 
+static void touch_begin()
+{
+    pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
+    digitalWrite(T_CS, HIGH);
+    prefs.begin("groove", true);   // the touch calibration TinyDeck Groove stored (same CYD)
+    calOk = prefs.getBytes("cal", cal, sizeof cal) == sizeof cal;
+    prefs.end();
+}
+#endif

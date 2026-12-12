@@ -4,21 +4,93 @@
 #include "lgfx_cyd.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "esp_heap_caps.h"
 #include "link.h"
+#include <algorithm>
 #include "view_cyd.h"
 #include "vtdraw.h"
 #include "radio.h"
 #include "view_sys.h"
 #include "view_saver.h"
+#include "view_files.h"
+#include "tdk_return_cyd.h"
 
 // System (sys_cyd.cpp)
 extern SysBoard g_sysb;
-extern uint32_t g_cyd_rx, g_cyd_tx, g_cyd_frames_in, g_cyd_link_errors, g_cyd_ui_frames, g_cyd_ui_busy_us, g_display_hz;
+extern uint32_t g_cyd_rx, g_cyd_tx, g_cyd_frames_in, g_cyd_link_errors, g_cyd_ui_frames, g_cyd_ui_busy_us, g_display_hz, g_cyd_baud;
 void sys_cyd_start();
 void sys_cyd_tick(bool active);
 
 namespace F2 = lgfx::fonts;
 static Screen screen(320, 240, 24);
+
+#ifdef CYD_FRAMES
+// Whole frames on two cores (the CYD-S3). Core 1 (the loop) draws in fast internal strips and builds the
+// frame in PSRAM (two full frames there: Screen::begin_frames); core 0 (pusherTask) sends the frame before
+// meanwhile. The panel's DMA can't read PSRAM safely (the cache isn't written back for it), so core 0 copies
+// each 24-row piece into one of two small internal buffers and sends it by DMA while copying the next: the
+// copy is several times faster than the panel's 80 MHz SPI, so it is hidden. Only strips that changed go.
+static const int BOUNCE_ROWS = 24;
+static uint16_t *bounce[2];
+static QueueHandle_t pushQ;
+static SemaphoreHandle_t pushFree;   // given while no frame is being sent
+static volatile uint32_t pushUs, pushRows;   // the last frame's sending time and size (the USB log)
+struct PushJob { const uint16_t *frame; uint32_t mask; int band; };
+static void pusherTask(void *)
+{
+    PushJob j;
+    for (;;) {
+        xQueueReceive(pushQ, &j, portMAX_DELAY);
+        uint32_t t0 = micros(), rowsSent = 0;
+        tft.startWrite();
+        int k = 0;
+        for (int b = 0; b < 32 && b * j.band < CYD_H; b++) {
+            if (!(j.mask & (1u << b))) continue;
+            int y0 = b * j.band, y1 = y0 + j.band;
+            while (b + 1 < 32 && (j.mask & (1u << (b + 1))) && y1 < CYD_H) b++, y1 += j.band;   // runs of strips in one go
+            if (y1 > CYD_H) y1 = CYD_H;
+            rowsSent += y1 - y0;
+            for (int y = y0; y < y1; y += BOUNCE_ROWS, k ^= 1) {
+                int rows = y1 - y < BOUNCE_ROWS ? y1 - y : BOUNCE_ROWS;
+                memcpy(bounce[k], j.frame + y * CYD_W, (size_t)rows * CYD_W * 2);   // (the DMA of the other is running)
+                tft.waitDMA();   // the other's done, and the SPI unit out of DMA mode
+                tft.pushImageDMA(0, y, CYD_W, rows, (const lgfx::swap565_t *)bounce[k]);
+            }
+        }
+        tft.waitDMA();
+        tft.endWrite();
+        pushUs = micros() - t0, pushRows = rowsSent;
+        xSemaphoreGive(pushFree);
+    }
+}
+// Screen's sink: waits for the frame before to be sent (so the one drawn next is free), then hands this one over
+static void frameSink(const uint16_t *frame, uint32_t mask, int band)
+{
+    xSemaphoreTake(pushFree, portMAX_DELAY);
+    PushJob j = {frame, mask, band};
+    xQueueSend(pushQ, &j, portMAX_DELAY);
+}
+static bool framesBegin()
+{
+    uint16_t *fa = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
+    uint16_t *fb = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
+    for (auto &b : bounce) b = (uint16_t *)heap_caps_malloc(CYD_W * BOUNCE_ROWS * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!fa || !fb || !bounce[0] || !bounce[1]) { free(fa), free(fb), free(bounce[0]), free(bounce[1]); return false; }
+    pushQ = xQueueCreate(1, sizeof(PushJob));
+    pushFree = xSemaphoreCreateBinary();
+    xSemaphoreGive(pushFree);
+    xTaskCreatePinnedToCore(pusherTask, "push", 4096, nullptr, 5, nullptr, 0);
+    return screen.begin_frames(&tft, fa, fb, frameSink);
+}
+#endif
+// before using the panel directly (debug screens, VCOM, rotation): the frame being sent finishes first
+static void frameIdle()
+{
+#ifdef CYD_FRAMES
+    if (pushFree) { xSemaphoreTake(pushFree, portMAX_DELAY); xSemaphoreGive(pushFree); }
+#endif
+    tft.waitDMA();
+}
 static Status S;
 static CydData D;
 static CydHomeAnim homeAnim;
@@ -47,17 +119,85 @@ static vt::Term *term;
 static vt::Palette pal;
 static void term_reply(void *, const char *, size_t) {}
 
+// The app slots. A classic CYD has one ("sd"). A CYD-S3 has "maps" and "notes" for those two apps and
+// app0..app2 as a cache of the others run last: each slot's holder is kept in NVS ("slots": per slot its
+// size, CRC, folder and when it last ran), so an app already in a slot starts with no copying.
+struct SlotInfo { uint32_t size, crc, used; char dir[32]; };
+#ifdef CYD_S3
+static const char *const SLOTS[] = {"maps", "notes", "app0", "app1", "app2"};
+#else
+static const char *const SLOTS[] = {"sd"};
+#endif
+static const int NSLOTS = sizeof SLOTS / sizeof SLOTS[0];
+static int launchSlot = -1;   // the slot holding the app the Cardputer is about to start
+static bool slotInfo(int k, SlotInfo *si)
+{
+    prefs.begin("slots", true);
+    bool ok = prefs.getBytes(SLOTS[k], si, sizeof *si) == sizeof *si;
+    prefs.end();
+    if (!ok) memset(si, 0, sizeof *si);
+    return ok;
+}
+static void setSlotInfo(int k, const SlotInfo &si)
+{
+    prefs.begin("slots", false);
+    prefs.putBytes(SLOTS[k], &si, sizeof si);
+    prefs.end();
+}
+static uint32_t slotClock()   // what "when" means for the cache: a count that goes up with each start
+{
+    prefs.begin("slots", false);
+    uint32_t c = prefs.getUInt("clock", 0) + 1;
+    prefs.putUInt("clock", c);
+    prefs.end();
+    return c;
+}
+static const esp_partition_t *slotPart(int k) { return k >= 0 && k < NSLOTS ? esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, SLOTS[k]) : nullptr; }
+static bool slotHolds(int k, uint32_t size, uint32_t crc)
+{
+    SlotInfo si;
+    const esp_partition_t *p = slotPart(k);
+    if (!p || !slotInfo(k, &si) || si.size != size || si.crc != crc) return false;
+    uint8_t magic = 0;
+    esp_partition_read(p, 0, &magic, 1);
+    return magic == 0xE9;
+}
+// where an app's half goes: Maps and Notes to their own slots, any other to the cache slot used longest ago
+static int slotFor(const char *dir, uint32_t size)
+{
+#ifdef CYD_S3
+    if (!strcasecmp(dir, "Maps")) return 0;
+    if (!strcasecmp(dir, "Notes")) return 1;
+    int best = -1;
+    uint32_t oldest = 0xFFFFFFFF;
+    for (int k = 2; k < NSLOTS; k++) {
+        const esp_partition_t *p = slotPart(k);
+        if (!p || size > p->size) continue;
+        SlotInfo si;
+        if (!slotInfo(k, &si)) return k;   // never used: this one
+        if (!strcasecmp(si.dir, dir)) return k;   // an older copy of the same app: its place
+        if (si.used < oldest) oldest = si.used, best = k;
+    }
+    return best;
+#else
+    (void)dir, (void)size;
+    return 0;
+#endif
+}
+
 static void switch_to(int app)
 {
-    const char *slot = app >= 0 && app < A_COUNT ? APPS[app].cyd_slot : nullptr;
-    const esp_partition_t *p = slot ? esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, slot) : nullptr;
     uint8_t a = (uint8_t)app;
     send(L_LAUNCH_OK, &a, 1);
     Serial.flush();
-    if (!p) return;   // no CYD side for it: stay here (the Cardputer app runs alone)
+    if (app != LAUNCH_SD) return;   // nothing else has a CYD side now (Home's tools run here)
+    const esp_partition_t *p = slotPart(launchSlot);
+    if (!p) return;   // no half for it: stay here (the Cardputer app runs alone)
     uint8_t magic = 0;
     esp_partition_read(p, 0, &magic, 1);
     if (magic != 0xE9) return;
+    SlotInfo si;
+    if (slotInfo(launchSlot, &si)) { si.used = slotClock(); setSlotInfo(launchSlot, si); }
     esp_ota_set_boot_partition(p);
     delay(30);
     ESP.restart();
@@ -68,6 +208,8 @@ static void switch_to(int app)
 static esp_ota_handle_t sdOta;
 static const esp_partition_t *sdPart;
 static uint32_t sdSize, sdCrc, sdOff;   // sdOff: written to flash so far
+static int sdSlot;
+static char sdDir[32];
 static bool sdOpen;
 // Each 4 KB block is gathered in RAM and written only once it is whole: writing flash stops
 // interrupts for a moment, and a UART that is receiving then overflows. The Cardputer sends the next
@@ -84,16 +226,16 @@ static void sdMessage(uint8_t type, const uint8_t *p, int len)
 {
     if (type == L_SD_BEGIN && len >= 8) {
         uint32_t size = rd32(p), crc = rd32(p + 4);
-        sdPart = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "sd");
-        if (!sdPart) { sdAck(SD_FAIL, 0); return; }
+        char dir[32] = "";
+        if (len >= 9 && len >= 9 + p[8]) snprintf(dir, sizeof dir, "%.*s", p[8] < 31 ? p[8] : 31, (const char *)p + 9);
+        // already in a slot: nothing to copy
+        for (int k = 0; k < NSLOTS; k++)
+            if (slotHolds(k, size, crc)) { launchSlot = k; sdAck(SD_HAVE, size); return; }
+        sdSlot = slotFor(dir, size);
+        sdPart = slotPart(sdSlot);
+        if (!sdPart) { sdAck(SD_FAIL, size > 0x200000 ? 1 : 0); return; }
         if (size > sdPart->size) { sdAck(SD_FAIL, 1); return; }
-        // already there?
-        prefs.begin("sdapps", true);
-        uint32_t hs = prefs.getUInt("size", 0), hc = prefs.getUInt("crc", 0);
-        prefs.end();
-        uint8_t magic = 0;
-        esp_partition_read(sdPart, 0, &magic, 1);
-        if (hs == size && hc == crc && magic == 0xE9) { sdAck(SD_HAVE, size); return; }
+        snprintf(sdDir, sizeof sdDir, "%s", dir);
         if (sdOpen) { esp_ota_abort(sdOta); sdOpen = false; }
         if (esp_ota_begin(sdPart, size, &sdOta) != ESP_OK) { sdAck(SD_FAIL, 0); return; }
         sdOpen = true;
@@ -112,6 +254,14 @@ static void sdMessage(uint8_t type, const uint8_t *p, int len)
         memcpy(sdBuf + sdBufLen, p + 4, n);
         sdBufLen += n;
         if (sdBufLen == sizeof sdBuf || sdOff + sdBufLen >= sdSize) {
+            // the first block holds the image header: built for this chip? (a CYD-C5 can't run the
+            // classic CYD's halves, nor the other way round) - say so now, not after the whole copy
+            if (sdOff == 0 && sdBufLen >= 24 && (sdBuf[0] != 0xE9 || (sdBuf[12] | sdBuf[13] << 8) != CONFIG_IDF_FIRMWARE_CHIP_ID)) {
+                esp_ota_abort(sdOta);
+                sdOpen = false;
+                sdAck(SD_FAIL, 0);
+                return;
+            }
             if (esp_ota_write(sdOta, sdBuf, sdBufLen) != ESP_OK) { esp_ota_abort(sdOta); sdOpen = false; sdAck(SD_FAIL, sdOff); return; }
             sdOff += sdBufLen;
             sdBufLen = 0;
@@ -122,14 +272,161 @@ static void sdMessage(uint8_t type, const uint8_t *p, int len)
         sdOpen = false;
         bool ok = sdOff == sdSize && esp_ota_end(sdOta) == ESP_OK;
         if (ok) {
-            prefs.begin("sdapps", false);
-            prefs.putUInt("size", sdSize);
-            prefs.putUInt("crc", sdCrc);
-            prefs.end();
+            SlotInfo si = {sdSize, sdCrc, slotClock(), {0}};
+            snprintf(si.dir, sizeof si.dir, "%s", sdDir);
+            setSlotInfo(sdSlot, si);
+            launchSlot = sdSlot;
         }
         sdAck(ok ? SD_DONE : SD_FAIL, sdOff);
     }
 }
+
+static bool filesCtx;   // the page on show came from Files
+static uint32_t linkBaud = LINK_BAUD;
+static bool homeListIn;   // the Cardputer's home list has come (until then, home isn't drawn: it would show the wrong apps)   // the link's speed now (a CYD-S3 can be asked for more)
+static char aloneApp[44];   // an app runs on the Cardputer alone (no half for this CYD): its name
+static uint32_t aloneAt;
+#ifdef CYD_S3
+static bool s3_swapped;            // the link's wires the other way round (RX IO43, TX IO44)
+static int s3_touch_x = -1, s3_touch_y = -1;
+// over the board's own USB (the link has UART0): "S" sends what the screen shows (what was last pushed to
+// the panel, 320 x 240 RGB565 as sent), and each touch is reported - for checking the screen from the PC
+static uint16_t *s3_shot;
+static bool s3_stress;
+static void s3_tune();
+static void s3_shot_hook(int by, int w, int bh, const void *px)
+{
+    if (s3_shot && by >= 0 && by + bh <= CYD_H) memcpy(s3_shot + by * w, px, (size_t)w * bh * 2);
+}
+static void s3_usb_poll()
+{
+    while (USBSerial.available()) {
+        int c = USBSerial.read();
+        if (c == 'R' && s3_shot) {   // what was sent, then what the panel holds (read back over MISO)
+            frameIdle();
+            const uint16_t *sent = screen.shown() ? screen.shown() : s3_shot;
+            static uint16_t *rb;
+            if (!rb) rb = (uint16_t *)heap_caps_calloc(CYD_W * CYD_H, 2, MALLOC_CAP_SPIRAM);
+            static uint16_t line[CYD_W];
+            uint16_t *copy = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
+            if (copy) memcpy(copy, sent, CYD_W * CYD_H * 2);
+            for (int y = 0; y < CYD_H; y++) {
+                tft.readRect(0, y, CYD_W, 1, line);
+                memcpy(rb + y * CYD_W, line, sizeof line);   // readRect gives the panel's byte order: as sent
+            }
+            USBSerial.setTxTimeoutMs(200);
+            USBSerial.write((const uint8_t *)"READ\n", 5);
+            for (size_t i = 0; i < (size_t)CYD_W * CYD_H * 2; i += 1024) USBSerial.write((const uint8_t *)(copy ? copy : sent) + i, 1024);
+            for (size_t i = 0; i < (size_t)CYD_W * CYD_H * 2; i += 1024) USBSerial.write((const uint8_t *)rb + i, 1024);
+            USBSerial.flush();
+            USBSerial.setTxTimeoutMs(0);
+            free(copy);
+        }
+        if (c == 'V') s3_tune();
+        if (c == 'F') s3_stress = !s3_stress;   // a test: every frame resent in full (the worst case's timing)
+        if (c == 'W') {   // wash: full-screen colours in turn for 90 s (an IPS panel lets go of a kept picture)
+            static const uint16_t C[] = {0xFFFF, 0x0000, 0xF800, 0x07E0, 0x001F, 0xFFFF, 0x7BEF, 0x0000};
+            frameIdle();
+            for (uint32_t t0 = millis(), k = 0; millis() - t0 < 90000; k++) {
+                tft.fillScreen(C[k % 8]);
+                delay(400);
+            }
+            screen.invalidate();
+        }
+        if (c == 'S' && s3_shot) {
+            frameIdle();
+            USBSerial.write((const uint8_t *)"SHOT\n", 5);
+            const uint8_t *p = (const uint8_t *)(screen.shown() ? screen.shown() : s3_shot);
+            USBSerial.setTxTimeoutMs(200);   // someone is reading: let each piece wait for room
+            for (size_t i = 0; i < (size_t)CYD_W * CYD_H * 2; i += 1024) USBSerial.write(p + i, 1024);
+            USBSerial.flush();
+            USBSerial.setTxTimeoutMs(0);
+        }
+    }
+}
+// VCOM, tuned for this panel: each glass is a little different from the maker's value (C7 BD), and off its
+// best a still picture leaves a faint copy behind. The tuning screen shows patterns that flicker when VCOM
+// is off; the user taps - / + until the flicker is least, and it's kept (NVS cyds3/vcom) and sent at start.
+static uint8_t s3_vcom = 0xBD;
+static void s3_send_vcom(uint8_t v)
+{
+    frameIdle();
+    tft.startWrite();
+    tft.writeCommand(0xC7);
+    tft.writeData(v);
+    tft.endWrite();
+}
+static void s3_tune_draw_value()
+{
+    char b[40];
+    tft.fillRoundRect(100, 186, 120, 40, 12, 0x2104);
+    tft.setTextDatum(lgfx::middle_center);
+    tft.setTextColor(0xFFFF, 0x2104);
+    tft.setFont(&fonts::FreeSansBold12pt7b);
+    snprintf(b, sizeof b, "%d", (int)s3_vcom - 0xBD);
+    tft.drawString(b, 160, 206);
+}
+static void s3_tune()
+{
+    frameIdle();
+    tft.startWrite();
+    // left: lines that alternate grey and black (flicker with line inversion); right: a fine checkerboard
+    // (flicker with dot inversion); a plain mid grey between them
+    for (int y = 0; y < CYD_H; y++) {
+        for (int x = 0; x < 120; x++) tft.writePixel(x, y, (y & 1) ? 0x0000 : 0x8410);
+        tft.drawFastHLine(120, y, 80, 0x8410);
+        for (int x = 200; x < CYD_W; x++) tft.writePixel(x, y, ((x ^ y) & 1) ? 0x0000 : 0x8410);
+    }
+    tft.endWrite();
+    tft.setFont(&fonts::FreeSansBold12pt7b);
+    tft.setTextDatum(lgfx::middle_center);
+    tft.fillRoundRect(60, 14, 200, 52, 12, 0x0000);
+    tft.setTextColor(0xFFFF, 0x0000);
+    tft.drawString("Least flicker?", 160, 30);
+    tft.setFont(&fonts::DejaVu12);
+    tft.drawString("tap - or +, then Done", 160, 54);
+    tft.fillRoundRect(16, 186, 64, 40, 12, 0x4208);
+    tft.fillRoundRect(240, 186, 64, 40, 12, 0x4208);
+    tft.fillRoundRect(120, 120, 80, 36, 12, 0x0000);
+    tft.setFont(&fonts::FreeSansBold12pt7b);
+    tft.setTextColor(0xFFFF, 0x4208);
+    tft.drawString("-", 48, 206);
+    tft.drawString("+", 272, 206);
+    tft.setTextColor(0xFFFF, 0x0000);
+    tft.drawString("Done", 160, 138);
+    s3_tune_draw_value();
+    bool was = true;   // the finger that opened it is still down
+    uint32_t t0 = millis();
+    while (millis() - t0 < 300000) {
+        int x, y;
+        bool d = touchXY(&x, &y);
+        if (d && !was) {
+            t0 = millis();
+            if (y >= 180 && x < 100 && s3_vcom > 0x80) { s3_vcom--; s3_send_vcom(s3_vcom); s3_tune_draw_value(); }
+            else if (y >= 180 && x >= 220 && s3_vcom < 0xFF) { s3_vcom++; s3_send_vcom(s3_vcom); s3_tune_draw_value(); }
+            else if (y >= 110 && y < 166 && x >= 110 && x < 210) break;
+        }
+        was = d;
+        while (USBSerial.available()) {   // the PC can do it too: - + and . (done)
+            int c = USBSerial.read();
+            if (c == '-' && s3_vcom > 0x80) { s3_vcom--; s3_send_vcom(s3_vcom); s3_tune_draw_value(); }
+            if (c == '+' && s3_vcom < 0xFF) { s3_vcom++; s3_send_vcom(s3_vcom); s3_tune_draw_value(); }
+            if (c == '.') t0 = 0;
+        }
+        delay(15);
+    }
+    prefs.begin("cyds3", false);
+    prefs.putUChar("vcom", s3_vcom);
+    prefs.end();
+    screen.invalidate();
+}
+static void s3_link_pins(bool sw)
+{
+    s3_swapped = sw;
+    Serial.end();
+    Serial.begin(LINK_BAUD, SERIAL_8N1, sw ? CYD_LINK_A : CYD_LINK_B, sw ? CYD_LINK_B : CYD_LINK_A);
+}
+#endif
 
 static void onMessage(uint8_t type, const uint8_t *p, int len)
 {
@@ -142,8 +439,9 @@ static void onMessage(uint8_t type, const uint8_t *p, int len)
                 ChipInfo mine = S.cyd;
                 memcpy(&S, p, sizeof S);
                 S.cyd = mine;
+                if (aloneApp[0] && millis() - aloneAt > 3000) aloneApp[0] = 0;   // Home is back
                 haveStatus = true;
-                tft.setBrightness((uint8_t)(S.brightness_cyd * 255 / 100));
+                tft.setBrightness(CYD_BACKLIGHT(S.brightness_cyd));
                 // the System page's history
                 int i = D.hist_n % 90;
                 const ChipInfo *ci[2] = {&S.cp, &S.cyd};
@@ -161,11 +459,15 @@ static void onMessage(uint8_t type, const uint8_t *p, int len)
                 PageMsg m;
                 memcpy(&m, p, sizeof m);
                 if (m.page != D.page.page) {
+                    // a menu or a text box opened from Files (its actions, a rename) keeps the Files look
+                    bool from_files = D.page.page == P_FILES || D.page.page == P_FVIEW || (filesCtx && (D.page.page == P_MENU || D.page.page == P_TEXT));
+                    filesCtx = (m.page == P_MENU || m.page == P_TEXT) && from_files;
                     if (m.page == P_SSH && !term) {
                         term = new vt::Term();
                         if (term) { term->init(27, 64); term->reply = term_reply; }
                     } else if (m.page != P_SSH && term) { delete term; term = nullptr; }
                     if (m.page == P_LAUNCH) launchT = 0;
+                    if (m.page == P_HOME || m.page == P_MORE) homeAnim.pos = (float)m.sel;   // between home and More Apps: no slide
                 }
                 D.page = m;
                 if (m.page == P_LAUNCH) launchApp = m.sel;
@@ -232,10 +534,48 @@ static void onMessage(uint8_t type, const uint8_t *p, int len)
         case L_TERM: if (term) term->feed((const char *)p, len); break;
         case L_RADIO: if (len >= (int)sizeof(RadioCmd)) radio_cmd(p[0], p[1], p[2]); break;
         case L_LAUNCH: if (len >= 1) switch_to(p[0]); break;
+#ifdef CYD_S3
+        case L_BAUD:   // a faster link: say yes at this speed, then move (back to 2 Mbaud if the Cardputer goes quiet)
+            if (len >= 4) {
+                uint32_t b = rd32(p);
+                if (b >= LINK_BAUD && b <= 5000000) {
+                    uint8_t m[4] = {(uint8_t)b, (uint8_t)(b >> 8), (uint8_t)(b >> 16), (uint8_t)(b >> 24)};
+                    send(L_BAUD_OK, m, 4);
+                    Serial.flush();
+                    Serial.updateBaudRate(b);
+                    linkBaud = g_cyd_baud = b;
+                }
+            }
+            break;
+#endif
+        case L_HOMEAPPS:
+            if (len >= 2) {
+                HomeList &l = home_list();
+                int total = p[0] > HOME_MAX ? HOME_MAX : p[0], first = p[1];
+                int n = (len - 2) / (int)sizeof(HomeApp);
+                for (int i = 0; i < n && first + i < HOME_MAX; i++) memcpy(&l.a[first + i], p + 2 + i * sizeof(HomeApp), sizeof(HomeApp));
+                l.n = total;
+                if (first + n >= total) {   // the whole list is in: icons for it get made; the carousel sits on the choice
+                    l.gen++;
+                    homeListIn = true;
+                    homeAnim.pos = (float)(D.page.sel < l.n ? D.page.sel : 0);
+                }
+            }
+            break;
+        case L_ALONE: snprintf(aloneApp, sizeof aloneApp, "%.*s", len < 40 ? len : 40, (const char *)p); aloneAt = millis(); break;
         case L_SYS: sys_receive(g_sysb, CHIP_CP, p, len); break;
         default: break;
     }
 }
+
+#ifdef CYD_C5
+// the test console's "status": what this side holds of the Cardputer's last L_STATUS
+void c5_dump_status()
+{
+    printf("status have %d epoch %u battery %d wifi %d ssid '%s' wx %d %d '%s' bright %d size %u\n", haveStatus, (unsigned)S.epoch, S.battery, S.wifi,
+           S.ssid, S.wx.state, S.wx.t10, S.wx.city, S.brightness_cyd, (unsigned)sizeof(Status));
+}
+#endif
 
 static void pollLink()
 {
@@ -245,7 +585,27 @@ static void pollLink()
         const uint8_t *p;
         int len;
         g_cyd_rx++;
-        if (link_feed(&ps, (uint8_t)Serial.read(), &type, &p, &len)) { g_cyd_frames_in++; onMessage(type, p, len); }
+        uint8_t c = (uint8_t)Serial.read();
+        tdk_home_feed(c);   // only acts if this copy isn't the factory one (Home in the "sd" slot)
+        if (link_feed(&ps, c, &type, &p, &len)) {
+#ifdef CYD_S3
+            if (g_cyd_frames_in == 0) {   // the first frame over the wire: remember the way round
+                prefs.begin("cyds3", false);
+                if (prefs.getBool("swap", false) != s3_swapped) prefs.putBool("swap", s3_swapped);
+                prefs.end();
+            }
+#endif
+#ifdef CYD_C5
+            if (g_cyd_frames_in == 0 && !usb_link_active()) {   // the first frame over the wire: remember the way round
+                bool sw = Serial.rxPin() == 11;
+                prefs.begin("c5link", false);
+                if ((prefs.getUInt("swap", 0) != 0) != sw) prefs.putUInt("swap", sw ? 1 : 0);
+                prefs.end();
+            }
+#endif
+            g_cyd_frames_in++;
+            onMessage(type, p, len);
+        }
     }
     g_cyd_link_errors = ps.errors;
 }
@@ -255,15 +615,15 @@ static void onTap(int x, int y)
 {
     uint8_t pg = D.page.page;
     // the header's back chevron (every page but home)
-    if (pg != P_HOME && pg != P_LAUNCH && y < 44 && x < 60) {
+    if (pg == P_MORE && y < MORE_BACK_H && x < MORE_BACK_W) { touchMsg(TA_BACK, 0); return; }   // "< Home" and the title
+    if (pg != P_HOME && pg != P_MORE && pg != P_LAUNCH && y < 44 && x < 60) {
         if (pg == P_IR && x > 24) {} else { touchMsg(TA_BACK, 0); return; }
     }
     switch (pg) {
-        case P_HOME: {
-            const int STEP = dock_step(), x0 = dock_x0();
+        case P_HOME: case P_MORE: {
             if (y > DOCK_Y - 18) {
-                int i = (x - x0 + STEP / 2) / STEP;
-                if (x >= x0 - STEP / 2 && i >= 0 && i < A_COUNT) touchMsg(i == D.page.sel ? TA_OK : TA_SELECT, (uint8_t)i);
+                int i = dock_index_at(x, homeAnim.pos);
+                if (i >= 0) touchMsg(i == D.page.sel ? TA_OK : TA_SELECT, (uint8_t)i);
             } else if (y > 80 && y < 190) touchMsg(TA_OK, D.page.sel);   // the big tile or its name
             break;
         }
@@ -277,9 +637,18 @@ static void onTap(int x, int y)
                 // a tap on the right part of a row with a value steps it
                 if (D.menu.items[i].value[0] && x > 250 && D.menu.items[i].value[0] != '\x01' && D.menu.items[i].value[0] != '\x02') touchMsg(TA_RIGHT, (uint8_t)i);
                 else touchMsg(TA_OK, (uint8_t)i);
+                if (!(D.menu.items[i].flags & (MI_HEADER | MI_DISABLED))) D.menu.sel = (uint8_t)i;
             }
             break;
         }
+        case P_FILES: {
+            int top = files_cyd_top(D.menu), r = (y - FILES_Y0) / FILES_RH;
+            if (y >= FILES_Y0 && r < FILES_ROWS && top + r < D.menu.n) { D.menu.sel = (uint8_t)(top + r); touchMsg(TA_OK, (uint8_t)(top + r)); }
+            break;
+        }
+        case P_FVIEW: case P_TEXT:   // the top half pages back, the bottom half on
+            if (y >= 44) touchMsg(TA_SCROLL, (uint8_t)(y < 142 ? 128 - 12 : 128 + 12));
+            break;
         case P_IR:
             if (y < 44) touchMsg(x < 180 ? TA_LEFT : TA_RIGHT, 0);
             for (int i = 0; i < IR_NPAD; i++) {
@@ -306,19 +675,96 @@ static void onTap(int x, int y)
     }
 }
 
+// A finger on the glass: a tap, or a drag. A drag is decided by its first 12 px of travel:
+//   across   home: the carousel follows the finger, and lands on the nearest app
+//            System: the next or previous tab; elsewhere: to the right goes back
+//   up/down  lists (menus, Files, networks, devices): the pick moves a row every row's height;
+//            a page of text scrolls a line every line's height
+// What moves here moves at once (the Cardputer's answer follows).
+static bool homeDrag;   // the carousel is under the finger (homeAnim.pos isn't eased meanwhile)
+
+static int listRowH(uint8_t pg)
+{
+    switch (pg) {
+        case P_MENU: return 29;
+        case P_FILES: return FILES_RH;
+        case P_WIFI_SCAN: return 26;
+        case P_BLE: case P_BT_CLASSIC: return 23;
+        default: return 0;
+    }
+}
+// move a list's pick by d rows (skipping headers), here and on the Cardputer
+static void listStep(uint8_t pg, int d)
+{
+    if (pg == P_MENU || pg == P_FILES) {
+        int i = D.menu.sel, n = D.menu.n;
+        if (n <= 0) return;
+        int k = i;
+        do { k += d > 0 ? 1 : -1; } while (k >= 0 && k < n && (D.menu.items[k].flags & MI_HEADER));
+        if (k < 0 || k >= n) return;
+        D.menu.sel = (uint8_t)k;
+        touchMsg(TA_SELECT, (uint8_t)k);
+    } else {
+        int n = pg == P_WIFI_SCAN ? D.naps : D.nble;
+        int k = D.page.sel + (d > 0 ? 1 : -1);
+        if (k < 0 || k >= n) return;
+        D.page.sel = (uint8_t)k;
+        touchMsg(TA_SELECT, (uint8_t)k);
+    }
+}
+
 static void pollTouch()
 {
     static bool down = false;
-    static int sx, sy;
+    static int sx, sy, lx, ly, mode;   // mode: 0 not yet a drag, 1 across, 2 up/down
+    static float acc, homeStart;
     static uint32_t t0;
     int x, y;
     bool d = touchXY(&x, &y);
-    if (d && !down) { sx = x, sy = y, t0 = millis(); }
-    if (!d && down) {
-        // a swipe to the right goes back; a short tap is a tap
-        if (millis() - t0 < 600) onTap(sx, sy);
+    uint8_t pg = D.page.page;
+    if (d && !down) { sx = lx = x, sy = ly = y, t0 = millis(), mode = 0, acc = 0, homeStart = homeAnim.pos; }
+#ifdef CYD_S3
+    if (d && !down) USBSerial.printf("T down %d %d\n", x, y);
+    if (!d && down) USBSerial.printf("T up %d %d (moved %d, %d)\n", lx, ly, lx - sx, ly - sy);
+#endif
+    if (d && down) {
+        int dx = x - sx, dy = y - sy;
+        if (mode == 0 && (abs(dx) > 12 || abs(dy) > 12)) mode = abs(dx) > abs(dy) ? 1 : 2;
+        if (mode == 1 && (pg == P_HOME || pg == P_MORE)) {   // the carousel under the finger
+            homeDrag = true;
+            float p = homeStart - dx / 72.0f;
+            homeAnim.pos = p < -0.3f ? -0.3f : p > home_list().n - 0.7f ? home_list().n - 0.7f : p;
+        } else if (mode == 2) {
+            int rh = listRowH(pg);
+            acc += (float)(ly - y);   // finger up: further down the list
+            if (rh) {
+                while (acc >= rh) { acc -= rh; listStep(pg, 1); }
+                while (acc <= -rh) { acc += rh; listStep(pg, -1); }
+            } else if (pg == P_FVIEW || pg == P_TEXT) {
+                int lines = (int)(acc / 13);
+                if (lines) { acc -= lines * 13; touchMsg(TA_SCROLL, (uint8_t)(128 + (lines > 100 ? 100 : lines < -100 ? -100 : lines))); }
+            }
+        }
+        lx = x, ly = y;
     }
-    if (d && down && x - sx > 90 && abs(y - sy) < 40 && D.page.page != P_HOME) { touchMsg(TA_BACK, 0); down = false; sx = x; return; }
+    if (!d && down) {
+        int dx = lx - sx;
+        if (mode == 0 && millis() - t0 < 700) onTap(sx, sy);
+        else if (mode == 1) {
+            if (pg == P_HOME || pg == P_MORE) {
+                int i = (int)lroundf(homeAnim.pos);
+                if (abs(dx) > 30 && i == D.page.sel) i += dx < 0 ? 1 : -1;   // a flick moves at least one
+                i = i < 0 ? 0 : i >= home_list().n ? home_list().n - 1 : i;
+                D.page.sel = (uint8_t)i;
+                touchMsg(TA_SELECT, (uint8_t)i);
+            } else if (pg == P_SYSMON && abs(dx) > 50) {
+                int t = D.page.sel + (dx < 0 ? 1 : -1);
+                if (t >= 0 && t < SYS_TABS) { D.page.sel = (uint8_t)t; touchMsg(TA_SELECT, (uint8_t)t); }
+            } else if (pg == P_IR && abs(dx) > 50) touchMsg(dx < 0 ? TA_RIGHT : TA_LEFT, 0);
+            else if (dx > 80 && pg != P_LAUNCH && pg != P_SAVER) touchMsg(TA_BACK, 0);   // to the right: back
+        }
+        homeDrag = false;
+    }
     down = d;
 }
 
@@ -329,11 +775,12 @@ static void draw(Gfx &g)
     int icon = -1;
     uint16_t acc = th::ACCENTS[S.accent % 6];
     switch (pg) {
-        case P_HOME: cyd_draw_home(g, S, D.page.sel < A_COUNT ? D.page.sel : 0, homeAnim); break;
+        case P_HOME: case P_MORE: cyd_draw_home(g, S, D.page.sel < home_list().n ? D.page.sel : 0, homeAnim, pg == P_MORE); break;
         case P_LAUNCH: cyd_draw_launch(g, launchApp, launchT); break;
         case P_MENU: {
             // the menu's tool: guess it from the title so its colour and icon show
             for (int i = 0; i < A_COUNT; i++) if (!strncmp(D.menu.title, APPS[i].name, strlen(APPS[i].name))) { icon = APPS[i].icon; acc = APPS[i].accent; }
+            if (icon < 0 && filesCtx) { icon = I_FOLDER; acc = APPS[A_FILES].accent; }
             if (icon < 0) icon = I_GEAR;
             cyd_draw_menu(g, S, D.menu, D.menu_hl, acc, icon, D.t);
             break;
@@ -346,10 +793,13 @@ static void draw(Gfx &g)
         case P_BLE_FIND: cyd_draw_finder(g, S, D, APPS[A_BLE].accent); break;
         case P_IR: cyd_draw_ir(g, S, D, APPS[A_IR].accent); break;
         case P_LEVEL: cyd_draw_level(g, S, D, APPS[A_LEVEL].accent); break;
-        case P_SAVER: cyd_draw_saver(g, S); break;
+        case P_SAVER: { int dx, dy; burn_shift(millis() / 60000, &dx, &dy); cyd_draw_saver(g, S, dx, dy); break; }
         case P_SYSMON: cyd_draw_sys(g, S, g_sysb, D.page.sel, APPS[A_SYSMON].accent); break;
+        case P_FILES: cyd_draw_files(g, S, D.menu, D.menu_hl, APPS[A_FILES].accent, D.page.title, {D.page.sub | D.page.flags << 8, D.page.arg}); break;
+        case P_FVIEW: cyd_draw_fview(g, S, D.text, APPS[A_FILES].accent, D.page.sub == 1, D.page.arg); break;
         case P_TEXT:
-            if (D.text[0] == '#') cyd_draw_text(g, S, D, acc, I_GEAR);
+            if (filesCtx) acc = APPS[A_FILES].accent;
+            if (D.text[0] == '#') cyd_draw_text(g, S, D, acc, filesCtx ? I_FOLDER : I_GEAR);
             else cyd_draw_input(g, S, D, acc);
             break;
         case P_SSH: {
@@ -380,44 +830,155 @@ static void waiting()
 {
     static float t = 0;
     t += 0.05f;
+#ifdef CYD_FRAMES
+    static uint32_t drawUs, n, since;
+    uint32_t t0 = micros();
+    if (s3_stress) screen.invalidate();
+#endif
     screen.render([&](Gfx &g) {
         cyd_background(g, th::ACCENTS[0], t, 160, 100);
-        g.text(160, 96, "TinyDeck", th::f_huge(), th::TEXT, lgfx::middle_center);
-        g.text(160, 136, "waiting for the Cardputer...", th::f_body(), th::DIM, lgfx::middle_center);
+        int dx, dy;
+        burn_shift(millis() / 60000, &dx, &dy);
+        if (aloneApp[0]) {   // an app with no half for this screen is running below
+            g.text(160 + dx, 92 + dy, aloneApp, th::f_title(), th::TEXT, lgfx::middle_center);
+            g.text(160 + dx, 124 + dy, "runs on the Cardputer: it has no", th::f_body(), th::DIM, lgfx::middle_center);
+            g.text(160 + dx, 142 + dy, "version for this screen yet", th::f_body(), th::DIM, lgfx::middle_center);
+        } else {
+            g.text(160 + dx, 96 + dy, "TinyDeck", th::f_huge(), th::TEXT, lgfx::middle_center);
+            g.text(160 + dx, 136 + dy, "waiting for the Cardputer...", th::f_body(), th::DIM, lgfx::middle_center);
+        }
+#ifdef CYD_S3
+        char b[72];
+        snprintf(b, sizeof b, "link: RX IO%d, TX IO%d, %u bytes in", s3_swapped ? CYD_LINK_A : CYD_LINK_B, s3_swapped ? CYD_LINK_B : CYD_LINK_A,
+                 (unsigned)g_cyd_rx);
+        g.text(160, 222, b, th::f_small(), th::FAINT, lgfx::middle_center);
+        // upside down? a button to turn the picture round (kept in NVS)
+        g.sround(110, 166, 100, 30, 15, th::c565(44, 44, 48));
+        g.text(160, 181, "Rotate", th::f_body(), th::TEXT, lgfx::middle_center);
+        if (s3_touch_x >= 0) g.scircle(s3_touch_x, s3_touch_y, 7, th::ACCENTS[0]);   // the touch test: under the finger?
+        g.text(160, 206, "hold anywhere 2 s: tune the panel", th::f_small(), th::FAINT, lgfx::middle_center);
+#endif
+#ifdef CYD_C5
+        char b[64];
+        snprintf(b, sizeof b, "link: RX IO%d, TX IO%d%s, %u bytes in", Serial.rxPin(), Serial.txPin(), Serial.rxPin() == 11 ? " (swapped)" : "",
+                 (unsigned)Serial.rxBytes());
+        g.text(160, 222, b, th::f_small(), th::FAINT, lgfx::middle_center);
+#endif
     }, 0, 240, false);
+#ifdef CYD_FRAMES
+    drawUs += micros() - t0, n++;
+    if (millis() - since > 5000) {   // the frame timing on USB (no Cardputer needed)
+        char b[96];
+        int k = snprintf(b, sizeof b, "frames (waiting%s): %u us a frame, last send %u rows in %u us\n", s3_stress ? ", all resent" : "", (unsigned)(drawUs / (n ? n : 1)),
+                         (unsigned)pushRows, (unsigned)pushUs);
+        USBSerial.write((const uint8_t *)b, k);
+        drawUs = n = 0, since = millis();
+    }
+#endif
 }
 
 void setup()
 {
     setCpuFrequencyMhz(240);
     Serial.setRxBufferSize(8192);
-    Serial.begin(LINK_BAUD);
-    pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
-    digitalWrite(T_CS, HIGH);
-    prefs.begin("groove", true);   // the touch calibration TinyDeck Groove stored (same CYD)
-    calOk = prefs.getBytes("cal", cal, sizeof cal) == sizeof cal;
+#ifdef CYD_S3
+    prefs.begin("cyds3", true);
+    s3_swapped = prefs.getBool("swap", false);
     prefs.end();
+    Serial.begin(LINK_BAUD, SERIAL_8N1, s3_swapped ? CYD_LINK_A : CYD_LINK_B, s3_swapped ? CYD_LINK_B : CYD_LINK_A);
+#else
+    Serial.begin(LINK_BAUD);
+#endif
+    touch_begin();
+#ifdef CYD_S3
+    USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
+    USBSerial.begin(115200);
+    s3_shot = (uint16_t *)heap_caps_calloc(CYD_W * CYD_H, 2, MALLOC_CAP_SPIRAM);
+    gfx_push_hook() = s3_shot_hook;
+#endif
     tft.init();
-    tft.setRotation(3);
+    tft.setRotation(CYD_ROTATION);
     tft.setBrightness(180);
     pickDisplaySpeed();
+#ifdef CYD_S3
+    prefs.begin("cyds3", true);
+    s3_vcom = prefs.getUChar("vcom", 0xBD);
+    prefs.end();
+    if (s3_vcom != 0xBD) s3_send_vcom(s3_vcom);
+#endif
     g_display_hz = displayHz;
     sys_cyd_start();
+#if defined(CYD_FRAMES)
+    if (!framesBegin()) { screen.begin_double(&tft); tft.startWrite(); }   // no PSRAM: strips, one core
+#elif defined(CYD_DOUBLE_FRAME)
+    screen.begin_double(&tft);
+    tft.startWrite();   // the bus stays ours: frames go out by DMA while the next is drawn
+#else
     screen.begin(&tft);
+#endif
     pal.init(0xd8d8d8, 0x000000, 0x9a7cff);
     memset(&S, 0, sizeof S);
+    home_list_tools();   // until the Cardputer sends the whole list
     S.cp.temp_c10 = S.cyd.temp_c10 = -1000;
     S.battery = -1;
 }
 
 void loop()
 {
+#ifdef CYD_S3
+    s3_usb_poll();
+#endif
     static uint32_t lastFrame = millis(), lastReq = 0, lastStat = 0, frames = 0, busyUs = 0;
     pollLink();
     uint32_t now = millis();
-    if (!haveStatus || now - lastHeard > 4000) {
+    if (linkBaud != LINK_BAUD && now - lastHeard > 3000) { Serial.updateBaudRate(LINK_BAUD); linkBaud = g_cyd_baud = LINK_BAUD; }   // the Cardputer went quiet: as at the start
+    // (the home screen waits for its list: drawn before, it would show apps that aren't there, then jump)
+    if (!haveStatus || now - lastHeard > 4000 || ((D.page.page == P_HOME || D.page.page == P_MORE) && !homeListIn)) {
         if (now - lastReq > 500) { lastReq = now; send(L_REQ, nullptr, 0); }
+#ifdef CYD_C5
+        // The UART connector's two data pins, either way round: RXD = IO12 / TXD = IO11 as labelled (the
+        // Cardputer's G3 on RXD, G4 on TXD), or swapped (G3 on TXD, G4 on RXD). Until frames come in, try
+        // one, then the other; once they do, keep it (NVS "c5link"/"swap") so it starts right next time.
+        static int swapped = -1;
+        static uint32_t pinsAt;
+        if (swapped < 0) {
+            prefs.begin("c5link", true);
+            swapped = prefs.getUInt("swap", 0) ? 1 : 0;
+            prefs.end();
+            Serial.setPins(swapped ? 11 : 12, swapped ? 12 : 11);
+            pinsAt = now;
+        }
+        if (g_cyd_frames_in == 0 && now - pinsAt > 1500) {
+            swapped ^= 1;
+            Serial.setPins(swapped ? 11 : 12, swapped ? 12 : 11);
+            pinsAt = now;
+        }
+#endif
+#ifdef CYD_S3
+        static uint32_t pinsAt;
+        if (!pinsAt) pinsAt = now;
+        if (g_cyd_frames_in == 0 && now - pinsAt > 1500) { s3_link_pins(!s3_swapped); pinsAt = now; }
+        {
+            static bool was;
+            int tx, ty;
+            bool dn = touchXY(&tx, &ty);
+            s3_touch_x = dn ? tx : -1, s3_touch_y = dn ? ty : -1;
+            static uint32_t downAt;
+            if (dn && !was) downAt = now;
+            if (dn && !was && tx >= 110 && tx < 210 && ty >= 160 && ty < 202) { s3_set_rot180(!s3_rot180); screen.invalidate(); }
+            else if (dn && was && now - downAt > 2000 && !(tx >= 110 && tx < 210 && ty >= 160 && ty < 202)) { s3_tune(); downAt = now + 600000; }
+            was = dn;
+        }
+#endif
+        {
+            static uint32_t waitSince;
+            if (!waitSince || now - lastHeard < 4000 && haveStatus) waitSince = now | 1;
+            tft.setBrightness(now - waitSince > 60000 ? CYD_BACKLIGHT(10) : 180);
+        }
         waiting();
+#ifdef CYD_DOUBLE_FRAME
+        for (int k = 0; k < 4 && cyd_home_prewarm_step(); k++) {}   // the home masks, before the Cardputer is there
+#endif
         delay(30);
         return;
     }
@@ -428,7 +989,7 @@ void loop()
     if (dt > 0.1f) dt = 0.1f;
     D.t += dt;
     homeAnim.t += dt;
-    homeAnim.pos = th::approach(homeAnim.pos, (float)D.page.sel, 12, dt);
+    if (!homeDrag) homeAnim.pos = th::approach(homeAnim.pos, (float)D.page.sel, 12, dt);
     D.menu_hl = th::approach(D.menu_hl, (float)D.menu.sel, 20, dt);
     if (D.toast_t > 0) D.toast_t -= dt;
     if (D.ir_flash > 0) D.ir_flash -= dt;
@@ -466,6 +1027,31 @@ void loop()
         ci.fps = (uint16_t)(frames * 1000 / (el ? el : 1));
         S.cyd = ci;
         send(L_YSTAT, &ci, sizeof ci);
+#ifdef CYD_FRAMES
+        static int logN;
+        if (++logN % 5 == 0) {   // how the frames go (USB, for a PC that listens)
+            char b[96];
+            int n = snprintf(b, sizeof b, "frames: %u fps, drawing %u%% of core 1, last send %u rows in %u us\n", (unsigned)ci.fps, (unsigned)ci.cpu[1],
+                             (unsigned)pushRows, (unsigned)pushUs);
+            USBSerial.write((const uint8_t *)b, n);
+        }
+#endif
+        static CydChip chip;
+        if (!chip.sd_slot) {
+            const esp_partition_t *sp = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "sd");
+            if (!sp) sp = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, "app0");   // a CYD-S3: its cache slots
+#ifdef CYD_C5
+            chip.kind = CYDK_C5;
+#elif defined(CYD_S3)
+            chip.kind = CYDK_S3;
+#else
+            chip.kind = CYDK_ESP32;
+#endif
+            chip.cores = (uint8_t)portNUM_PROCESSORS;
+            chip.psram_mb = (uint16_t)(ESP.getPsramSize() >> 20);
+            chip.sd_slot = sp ? sp->size : 1;
+        }
+        send(L_YCHIP, &chip, sizeof chip);
         lastStat = now;
         frames = 0;
         busyUs = 0;
@@ -474,6 +1060,9 @@ void loop()
     bool moving = fabsf(homeAnim.pos - D.page.sel) > 0.01f || fabsf(D.menu_hl - D.menu.sel) > 0.01f || D.toast_t > 0 || D.ir_flash > 0 ||
                   D.page.page == P_LAUNCH || D.page.page == P_BLE || D.page.page == P_LEVEL || D.page.page == P_TEXT || D.page.page == P_SSH;
     // idle on the home screen: get the icons the next move will need ready now
-    if (!moving && D.page.page == P_HOME && D.page.sel < A_COUNT) cyd_home_prewarm(D.page.sel);
+#ifdef CYD_DOUBLE_FRAME
+    if (!moving) cyd_home_prewarm_step();   // every home mask, a few a frame while nothing moves
+#endif
+    if (!moving && (D.page.page == P_HOME || D.page.page == P_MORE) && D.page.sel < home_list().n) cyd_home_prewarm(D.page.sel);
     delay(moving ? 1 : 25);
 }

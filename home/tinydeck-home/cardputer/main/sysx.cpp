@@ -189,6 +189,7 @@ static void collect_dyn(float secs)
     d.link_rx = (uint32_t)((rx - prx) / secs);
     d.link_tx = (uint32_t)((tx - ptx) / secs);
     d.link_frames = (uint16_t)((fr - pfr) / secs);
+    d.link_baud = lnk::baud();
     d.link_errors = (uint16_t)std::min<uint32_t>(65535, err);
     prx = rx; ptx = tx; pfr = fr;
     d.tasks = g_sys.dyn[CHIP_CP].tasks;

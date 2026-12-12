@@ -3,6 +3,10 @@
 // the ESP32's cores, a band of rows at a time, pushed to the panel by DMA while the next band renders.
 //
 // Touch: tap = next camera, hold = pause.
+//
+// Two boards: the classic CYD (ESP32-2432S028: resistive touch, link on P1) and the CYD-S3 (Hosyond ESP32-S3
+// 2.8" IPS, -DCYD_S3: capacitive touch, link on IO43/44 either way round, the panel set up by
+// home/tinydeck-home/boards/cyd_s3_board.h like TinyDeck Home).
 #include "tdk_return_cyd.h"
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -15,6 +19,29 @@
 #define DISPLAY_HZ 80000000   // tried at start-up and checked by reading back; 40 MHz if it fails
 #endif
 
+#ifdef CYD_S3
+#include "cyd_s3_board.h"
+class LGFX : public cyds3::Device {
+public:
+    LGFX() : cyds3::Device(DISPLAY_HZ) {}
+};
+static cyds3::Link s3link;   // the link's two pins, whichever way round they are
+#if defined(BENCH)
+// the benchmark's prints go to USB (UART0 is the link on this board)
+#include <stdarg.h>
+static int usb_printf(const char *f, ...)
+{
+    char b[256];
+    va_list a;
+    va_start(a, f);
+    int n = vsnprintf(b, sizeof b, f, a);
+    va_end(a);
+    USBSerial.write((const uint8_t *)b, n < (int)sizeof b ? n : sizeof b - 1);
+    return n;
+}
+#define printf usb_printf
+#endif
+#else
 class LGFX : public lgfx::LGFX_Device {
     lgfx::Panel_ILI9341 panel;
     lgfx::Bus_SPI bus;
@@ -65,6 +92,7 @@ public:
         bus.init();
     }
 };
+#endif
 static LGFX tft;
 static uint32_t displayHz = DISPLAY_HZ;
 static const char *displayCheckLog80 = "-", *displayCheckLog40 = "-";
@@ -130,6 +158,9 @@ static void pollLink()
         uint8_t c = (uint8_t)Serial.read();
         tdk_home_feed(c);
         if (!rl_feed(&ps, c, &type, &p, &len)) continue;
+#ifdef CYD_S3
+        s3link.heard();
+#endif
         if (type == RL_STATE && len >= (int)sizeof(rl_state_t)) {
             memcpy(&S, p, sizeof S);
             S_at = millis();
@@ -151,7 +182,18 @@ static void pollLink()
     }
 }
 
-// ---------------------------------------------------------------- touch (XPT2046, calibration shared with Groove)
+// ---------------------------------------------------------------- touch
+#ifdef CYD_S3
+// capacitive (FT6336): the first finger, in screen coordinates
+static bool touchXY(int *x, int *y)
+{
+    cyds3::Touch t = cyds3::read_touch(tft);
+    if (!t.n) return false;
+    *x = t.x[0], *y = t.y[0];
+    return true;
+}
+#else
+// XPT2046 (resistive), the calibration TinyDeck Groove stored
 constexpr int T_CLK = 25, T_MOSI = 32, T_MISO = 39, T_CS = 33, T_IRQ = 36;
 static float cal[6];
 static bool calOk;
@@ -194,6 +236,8 @@ static bool touchXY(int *x, int *y)
     *y = constrain((int)(cal[3] * px + cal[4] * py + cal[5]), 0, RH - 1);
     return true;
 }
+
+#endif
 
 static void pollTouch()
 {
@@ -395,7 +439,7 @@ static void bench()
 {
     for (;;) {
         printf("\n=== TinyDeck Rally CYD benchmark ===\n");
-        printf("heap free %u, largest block %u, render memory %s\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+        printf("internal free %u; heap free %u, largest block %u, render memory %s\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), render_memory_ok() ? "ok" : "FAILED");
         render_microbench(bufs[0]);
         for (int st : {0, 4}) {
@@ -441,6 +485,15 @@ static void bench()
 void setup()
 {
     setCpuFrequencyMhz(240);
+#ifdef CYD_S3
+    // the stage's data in internal RAM while it fits (PSRAM is several times slower for the renderer's reads);
+    // anything over 256 KB, or once internal RAM runs out, goes to PSRAM
+    heap_caps_malloc_extmem_enable(256 * 1024);
+    s3link.begin(Serial, RL_BAUD, 4096);
+    USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
+    USBSerial.begin(115200);
+    cyds3::begin(tft, 170);   // the maker's panel set-up, this panel's VCOM, the right way up
+#else
     Serial.setRxBufferSize(4096);
     Serial.begin(RL_BAUD);
     pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
@@ -451,6 +504,7 @@ void setup()
     tft.init();
     tft.setRotation(3);
     tft.setBrightness(170);
+#endif
     pickDisplaySpeed();
     for (auto &b : bufs) b = (uint16_t *)heap_caps_malloc(RW * BANDH * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     stage_noise_init();
@@ -460,8 +514,10 @@ void setup()
     mainTask = xTaskGetCurrentTaskHandle();
     xTaskCreatePinnedToCore(workerTask, "render2", 8192, nullptr, 5, &worker, 0);
 #ifdef BENCH
+#ifndef CYD_S3
     Serial.end();
     Serial.begin(115200);
+#endif
     delay(300);
     tft.startWrite();
     bench();
@@ -477,6 +533,9 @@ void loop()
     static int lastCam = -1;
     pollLink();
     if (!haveState) {
+#ifdef CYD_S3
+        s3link.try_other(Serial, RL_BAUD);   // nothing heard yet: maybe the wires are the other way round
+#endif
         if (millis() - lastReq > 500) { lastReq = millis(); send(RL_REQ, nullptr, 0); }
         delay(5);
         return;

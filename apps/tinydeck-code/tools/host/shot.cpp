@@ -70,6 +70,22 @@ int main(int argc, char **argv)
         const char *ls[] = {"in function '_update'", "stopped: Ctrl+R to run again"};
         for (auto &l : ls) { v.push_back(0); for (int k = 0; k < 4; k++) v.push_back(0); str(v, l); str(v, ""); }
     }
+    else if (!strcmp(ov, "confirm")) {
+        h.kind = OV_CONFIRM; h.nitems = 3; h.sel = 0;
+        v.assign((uint8_t *)&h, (uint8_t *)&h + sizeof h);
+        str(v, "Your changes will be lost if you don't save them."); str(v, "Save changes to bounce.lua?");
+        const char *bs[] = {"Save", "Don't Save", "Cancel"};
+        for (auto &l : bs) { v.push_back(0); for (int k = 0; k < 4; k++) v.push_back(0); str(v, l); str(v, ""); }
+    } else if (!strcmp(ov, "welcome") || !strcmp(ov, "running") || !strcmp(ov, "canvas")) {
+        uint8_t sb[2048];
+        if (!strcmp(ov, "welcome")) { int k = vb_state(nullptr, tabs, 0, 0, MODE_WELCOME, o, 0, 0, 1, sb); feed(CD_STATE, sb, k); }
+        else {
+            int k = vb_state(&b, tabs, 3, 0, !strcmp(ov, "canvas") ? MODE_CANVAS : MODE_EDIT, o, 0, 0, 1, sb);
+            ((CdState *)sb)->running = 1;
+            feed(CD_STATE, sb, k);
+            if (!strcmp(ov, "canvas")) for (int i = 0; i < CD_W * CD_H; i++) canvas[i] = (uint8_t)(((i % CD_W) / 20 + (i / CD_W) / 20) & 15);
+        }
+    }
     if (!v.empty()) feed(CD_OVL, v.data(), (int)v.size());
     std::vector<uint16_t> img(CD_W * CD_H);
     for (int y = 0; y < CD_H; y += 16) vm_band(M, img.data() + y * CD_W, y, y + 16, false, 0);

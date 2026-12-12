@@ -74,6 +74,7 @@ public:
     void draw(Gfx &g) override;
     void sync(bool all) override;
     void set_body(const std::string &b) { body_ = b; dirty_ = true; }
+    void touch(uint8_t action, uint8_t index) override;
 
 private:
     std::string title_, body_;

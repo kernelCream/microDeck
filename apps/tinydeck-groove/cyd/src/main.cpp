@@ -6,6 +6,11 @@
 //   NOTE  piano roll for the selected melodic track (bass, lead, chords), always in key.
 //   FX    XY pad: left low-pass, right high-pass, up adds space (delay + reverb); stutter, crush, dice.
 //   MIX   eight faders with live meters, mute and solo.
+//   Top bar: play, tempo (drag sideways), the pattern (tap: a picker with all eight), the views.
+//
+// Boards: the classic CYD (ESP32-2432S028: resistive touch, calibrated once) and the CYD-S3 (Hosyond ESP32-S3
+// 2.8" IPS, -DCYD_S3: capacitive touch, link on IO43/44 either way round, the panel set up like TinyDeck
+// Home's by home/tinydeck-home/boards/cyd_s3_board.h). Every target is big enough for a finger.
 #include "tdk_return_cyd.h"
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -13,6 +18,15 @@
 #include "groove.h"
 
 // ---------------------------------------------------------------- display
+#ifdef CYD_S3
+#include "cyd_s3_board.h"
+class LGFX : public cyds3::Device {
+public:
+    LGFX() : cyds3::Device(80000000) {}
+};
+static cyds3::Link s3link;   // the link's two pins, whichever way round they are
+static int baseRot() { return cyds3::rotation(); }
+#else
 class LGFX : public lgfx::LGFX_Device {
     lgfx::Panel_ILI9341 panel;
     lgfx::Bus_SPI bus;
@@ -56,6 +70,8 @@ public:
         setPanel(&panel);
     }
 };
+static int baseRot() { return 3; }
+#endif
 static LGFX tft;
 static Preferences prefs;
 namespace F = lgfx::fonts;
@@ -129,7 +145,7 @@ static void onFrame(uint8_t type, const uint8_t *p, int len)
                 bool sel = M.g.sel != ((const gv_global_t *)p)->sel;
                 bool mutes = M.g.mute != ((const gv_global_t *)p)->mute || M.g.solo != ((const gv_global_t *)p)->solo;
                 memcpy(&M.g, p, sizeof(gv_global_t));
-                if (rot) { tft.setRotation(M.g.cyd_rot ? 1 : 3); needFull = true; }
+                if (rot) { tft.setRotation(M.g.cyd_rot ? baseRot() ^ 2 : baseRot()); needFull = true; }   // (3 <-> 1: turned round)
                 needTop = true;
                 if (sel || mutes) { needLabels = true; if (view == V_NOTE || view == V_MIX) needFull = true; }
                 if (!haveSong) { haveSong = true; needFull = true; }
@@ -219,10 +235,27 @@ static void pollLink()
         int len;
         uint8_t c = (uint8_t)Serial.read();
         tdk_home_feed(c);
-        if (gv_feed(&ps, c, &type, &pl, &len)) onFrame(type, pl, len);
+        if (gv_feed(&ps, c, &type, &pl, &len)) {
+#ifdef CYD_S3
+            s3link.heard();
+#endif
+            onFrame(type, pl, len);
+        }
     }
 }
 
+// ---------------------------------------------------------------- touch
+#ifdef CYD_S3
+// capacitive (FT6336): the first finger, in screen coordinates (LovyanGFX applies the rotation)
+static bool calOk = true;
+static bool touchXY(int *x, int *y)
+{
+    cyds3::Touch t = cyds3::read_touch(tft);
+    if (!t.n) return false;
+    *x = t.x[0], *y = t.y[0];
+    return true;
+}
+#else
 // ---------------------------------------------------------------- touch (XPT2046, bit-banged)
 constexpr int T_CLK = 25, T_MOSI = 32, T_MISO = 39, T_CS = 33, T_IRQ = 36;
 static float cal[6];
@@ -331,8 +364,11 @@ static void calibrate()
     calOk = true;
 }
 
+#endif
+
 // ---------------------------------------------------------------- layout
-constexpr int PAT_X = 88, PAT_P = 14, TAB_X = 206, TAB_W = 28;   // the top bar: pattern keys, view tabs
+constexpr int PAT_X = 92, PAT_W = 48, TAB_X = 140, TAB_W = 45;   // the top bar: the pattern key, the view tabs (finger sized)
+static bool picker = false;   // the pattern picker is open (over the grid)
 constexpr int TOP = 26, ROW_H = 23, GRID_Y = TOP, LAB_W = 42, CELL_X = 44, CELL_P = 17, STRIP_Y = GRID_Y + 8 * ROW_H + 2;
 static int noteBase[GV_TRACKS] = {0, 0, 0, 0, 0, 0, 5, 0};
 
@@ -408,29 +444,89 @@ static void drawTop()
     tft.setTextColor(M.g.rec ? C_RED : C_FAINT);
     tft.drawString(M.g.rec ? "REC" : "BPM", 64, 21);
     if (M.g.rec) tft.fillCircle(78, 21, 2, C_RED);
-    // patterns A-H: a row of keys
-    tft.setFont(&F::Font2);
-    for (int i = 0; i < 8; i++) {
-        int x = PAT_X + i * PAT_P;
-        bool cur = i == M.g.pattern, next = i == M.g.next && M.g.next != M.g.pattern;
-        if (cur) glossy(&tft, x, 4, PAT_P - 1, 18, 4, C_ACC, false);
-        else gradRR(&tft, x, 4, PAT_P - 1, 18, 4, RGB(36, 39, 60), RGB(26, 28, 45));
-        if (next) { tft.drawRoundRect(x, 4, PAT_P - 1, 18, 4, C_YEL); }
-        tft.setTextColor(cur ? C_TEXT : C_DIM);
-        tft.drawString(String((char)('A' + i)), x + PAT_P / 2, 13);
+    // the pattern: one key (A..H); a queued one shows after an arrow. Tap: the picker
+    {
+        bool queued = M.g.next != M.g.pattern && M.g.next < 8;
+        int x = PAT_X + 2, w = PAT_W - 4;
+        if (picker) glossy(&tft, x, 3, w, 20, 6, C_TEXT_HI, false);
+        else glossy(&tft, x, 3, w, 20, 6, C_ACC, false);
+        tft.setFont(&F::Font2);
+        tft.setTextDatum(middle_center);
+        tft.setTextColor(picker ? RGB(20, 22, 40) : C_TEXT_HI);
+        char b[8];
+        snprintf(b, sizeof b, queued ? "%c>%c" : "%c", 'A' + M.g.pattern, 'A' + M.g.next);
+        tft.drawString(b, x + w / 2 - (queued ? 0 : 4), 13);
+        if (queued) tft.drawRoundRect(x, 3, w, 20, 6, C_YEL);
+        else tft.fillTriangle(x + w - 13, 11, x + w - 7, 11, x + w - 10, 15, picker ? RGB(20, 22, 40) : C_TEXT);   // a small chevron
     }
     // views: a segmented control
     static const char *const V[4] = {"BEAT", "NOTE", "FX", "MIX"};
-    gradRR(&tft, TAB_X, 3, 4 * TAB_W, 20, 6, RGB(14, 15, 26), RGB(20, 22, 36));
-    tft.setFont(&F::Font0);
+    gradRR(&tft, TAB_X, 3, 4 * TAB_W - 2, 20, 6, RGB(14, 15, 26), RGB(20, 22, 36));
+    tft.setFont(&F::Font2);
     for (int i = 0; i < 4; i++) {
         int x = TAB_X + i * TAB_W;
         bool on = view == i;
         if (!viewOpen(i)) { lockIcon(&tft, x + TAB_W / 2, 13, C_FAINT); continue; }
-        if (on) glossy(&tft, x + 1, 4, TAB_W - 2, 18, 5, C_TEXT_HI, false);
+        if (on) glossy(&tft, x + 1, 4, TAB_W - 4, 18, 5, C_TEXT_HI, false);
         tft.setTextColor(on ? RGB(20, 22, 40) : C_DIM);
-        tft.drawString(V[i], x + TAB_W / 2, 13);
+        tft.drawString(V[i], x + TAB_W / 2 - 1, 13);
     }
+}
+
+// ---------------------------------------------------------------- the pattern picker
+// Eight big keys over the grid, each with a tiny view of its beat. Tap one to switch (while playing it
+// takes over at the end of the bar, as from the keyboard); tap anywhere else to close.
+constexpr int PK_X = 16, PK_Y = TOP + 32, PK_W = 66, PK_H = 70, PK_GX = 8, PK_GY = 10;
+static void drawPicker()
+{
+    tft.fillRect(0, TOP, W, H - TOP, C_BG);
+    panel(&tft, 8, TOP + 6, W - 16, H - TOP - 12, 12, C_PANEL);
+    tft.setTextDatum(middle_left);
+    tft.setFont(&F::FreeSansBold9pt7b);
+    tft.setTextColor(C_TEXT_HI);
+    tft.drawString("Patterns", PK_X + 2, TOP + 19);
+    tft.setFont(&F::Font0);
+    tft.setTextDatum(middle_right);
+    tft.setTextColor(C_DIM);
+    tft.drawString(M.g.playing ? "switches at the end of the bar" : "tap one to edit it", W - PK_X - 2, TOP + 19);
+    for (int i = 0; i < 8; i++) {
+        int x = PK_X + (i % 4) * (PK_W + PK_GX), y = PK_Y + (i / 4) * (PK_H + PK_GY);
+        bool cur = i == M.g.pattern, next = i == M.g.next && M.g.next != M.g.pattern;
+        if (cur) glossy(&tft, x, y, PK_W, PK_H, 10, C_ACC);
+        else panel(&tft, x, y, PK_W, PK_H, 10, C_PANEL2);
+        if (next) { tft.drawRoundRect(x, y, PK_W, PK_H, 10, C_YEL); tft.drawRoundRect(x + 1, y + 1, PK_W - 2, PK_H - 2, 9, C_YEL); }
+        tft.setTextDatum(middle_center);
+        tft.setFont(&F::FreeSansBold12pt7b);
+        tft.setTextColor(cur ? C_TEXT_HI : C_TEXT);
+        tft.drawString(String((char)('A' + i)), x + PK_W / 2, y + 18);
+        // the beat, small: 16 steps x 8 tracks, each step a dot in its track's colour
+        int used = 0;
+        for (int t = 0; t < GV_TRACKS; t++)
+            for (int st = 0; st < GV_STEPS; st++) {
+                bool on = M.pat[i][t][st].f & ST_ON;
+                used += on;
+                tft.fillRect(x + 9 + st * 3, y + 34 + t * 3, 2, 2, on ? TC[t] : mix565(cur ? C_ACC : C_PANEL2, C_BG, 10));
+            }
+        if (!used) {
+            tft.setFont(&F::Font0);
+            tft.setTextColor(cur ? C_TEXT : C_FAINT);
+            tft.drawString("empty", x + PK_W / 2, y + 46);
+        }
+    }
+}
+static int pickerAt(int x, int y)
+{
+    for (int i = 0; i < 8; i++) {
+        int px = PK_X + (i % 4) * (PK_W + PK_GX), py = PK_Y + (i / 4) * (PK_H + PK_GY);
+        // each key's touch area reaches half way into the gaps around it
+        if (x >= px - PK_GX / 2 && x < px + PK_W + PK_GX / 2 && y >= py - PK_GY / 2 && y < py + PK_H + PK_GY / 2) return i;
+    }
+    return -1;
+}
+static void openPicker(bool on)
+{
+    picker = on;
+    needFull = true;
 }
 
 // ---------------------------------------------------------------- the strip: spectrum, lesson banner, toast
@@ -781,7 +877,8 @@ static void drawFxButtons()
 }
 
 // ---------------------------------------------------------------- MIX
-constexpr int MIX_W = 40, FAD_Y = TOP + 22, FAD_H = 140;
+constexpr int MIX_W = 40, FAD_Y = TOP + 22, FAD_H = 132;
+constexpr int MIX_BY = FAD_Y + FAD_H + 4, MIX_BH = 20;   // mute and solo, under the faders
 static LGFX_Sprite fader(&tft);
 
 static void drawStripMix(int t)
@@ -811,16 +908,18 @@ static void drawStripMix(int t)
     if (t == selTrack()) tft.fillRoundRect(t * MIX_W + 3, TOP + 15, MIX_W - 6, 2, 1, c);
     tft.setTextColor(t == selTrack() ? C_TEXT_HI : C_DIM);
     tft.drawString(GV_TRACK_NAMES[t], t * MIX_W + MIX_W / 2, TOP + 9);
-    int by = FAD_Y + FAD_H + 4;
-    tft.fillRect(t * MIX_W, by, MIX_W, 21, C_BG);
-    if (muted) glossy(&tft, t * MIX_W + 2, by, 17, 18, 5, C_RED, false);
-    else panel(&tft, t * MIX_W + 2, by, 17, 18, 5, C_PANEL2, false);
-    if (solo) glossy(&tft, t * MIX_W + 21, by, 17, 18, 5, C_YEL, false);
-    else panel(&tft, t * MIX_W + 21, by, 17, 18, 5, C_PANEL2, false);
+    // mute above solo, each the channel's whole width (a finger's worth)
+    int by = MIX_BY;
+    tft.fillRect(t * MIX_W, by, MIX_W, H - by, C_BG);
+    if (muted) glossy(&tft, t * MIX_W + 3, by, MIX_W - 6, MIX_BH, 6, C_RED, false);
+    else panel(&tft, t * MIX_W + 3, by, MIX_W - 6, MIX_BH, 6, C_PANEL2, false);
+    if (solo) glossy(&tft, t * MIX_W + 3, by + MIX_BH + 3, MIX_W - 6, MIX_BH, 6, C_YEL, false);
+    else panel(&tft, t * MIX_W + 3, by + MIX_BH + 3, MIX_W - 6, MIX_BH, 6, C_PANEL2, false);
+    tft.setFont(&F::Font2);
     tft.setTextColor(muted ? RGB(40, 10, 16) : C_DIM);
-    tft.drawString("M", t * MIX_W + 10, by + 9);
+    tft.drawString("M", t * MIX_W + MIX_W / 2, by + MIX_BH / 2);
     tft.setTextColor(solo ? RGB(50, 34, 0) : C_DIM);
-    tft.drawString("S", t * MIX_W + 29, by + 9);
+    tft.drawString("S", t * MIX_W + MIX_W / 2, by + MIX_BH + 3 + MIX_BH / 2);
 }
 
 static void drawMeters()
@@ -1099,7 +1198,7 @@ static Rect hlRect()
         case HL_PLAY: return {1, 1, 42, 24};
         case HL_GRID: return {CELL_X - 2, GRID_Y - 1, 16 * CELL_P + 2, 8 * ROW_H + 1};
         case HL_LABELS: return {0, GRID_Y - 1, LAB_W + 1, 8 * ROW_H + 1};
-        case HL_PATTERNS: return {PAT_X - 2, 1, 8 * PAT_P + 3, 24};
+        case HL_PATTERNS: return picker ? Rect{PK_X - 4, PK_Y - 4, 4 * PK_W + 3 * PK_GX + 8, 2 * PK_H + PK_GY + 8} : Rect{PAT_X, 1, PAT_W, 24};
         case HL_TAB_BEAT: case HL_TAB_NOTE: case HL_TAB_FX: case HL_TAB_MIX: return {TAB_X + (Q.highlight - HL_TAB_BEAT) * TAB_W, 1, TAB_W, 24};
         case HL_FX_PAD: return {PAD_X - 1, PAD_Y - 1, PAD_W + 2, PAD_H + 2};
         case HL_DICE: return {FXB[3].x - 2, FXB[3].y - 2, FXB[3].w + 4, FXB[3].h + 4};
@@ -1111,6 +1210,7 @@ static void drawHighlight()
 {
     if (Q.mode != QM_LESSON || Q.phase != QP_TASK || Q.highlight == HL_NONE) return;
     if (Q.highlight == HL_FX_PAD && view != V_FX) return;
+    if (picker && Q.highlight != HL_PATTERNS) return;
     if ((Q.highlight == HL_GRID || Q.highlight == HL_LABELS) && view != V_BEAT && view != V_NOTE) return;
     Rect r = hlRect();
     int ph = (millis() / 9) % 64, k = ph < 32 ? ph : 63 - ph;
@@ -1141,7 +1241,8 @@ static void drawAll()
     if (Q.mode == QM_DONE) { drawDoneStatic(); return; }
     tft.fillScreen(C_BG);
     drawTop();
-    if (Q.mode == QM_CHALLENGE && Q.phase == QP_LISTEN) { drawListen(true); drawStrip(); return; }
+    if (Q.mode == QM_CHALLENGE && Q.phase == QP_LISTEN) { picker = false; drawListen(true); drawStrip(); return; }
+    if (picker) { drawPicker(); drawHighlight(); return; }
     switch (view) {
         case V_BEAT:
         case V_NOTE: drawGrid(); drawStrip(); break;
@@ -1256,10 +1357,17 @@ static void onDown(int x, int y)
         return;
     }
     if (Q.mode == QM_CHALLENGE && Q.phase == QP_LISTEN) return;   // listen: nothing to touch
-    if (y < TOP) {
+    if (picker) {   // a key switches; anywhere else closes it (the play key still plays)
+        int i = y >= TOP ? pickerAt(x, y) : -1;
+        if (i >= 0) send1(GV_SELPAT, (uint8_t)i);
+        if (y < TOP && x < 44) send1(GV_TRANSPORT, 0);
+        openPicker(false);
+        return;
+    }
+    if (y < TOP + 4) {   // (the bar's keys reach a little below it)
         if (x < 44) send1(GV_TRANSPORT, 0);
-        else if (x < 88) { drag = D_TEMPO; tempoX = x; tempoBpm = M.g.bpm; }
-        else if (x < TAB_X - 1) send1(GV_SELPAT, (uint8_t)constrain((x - PAT_X) / PAT_P, 0, 7));
+        else if (x < PAT_X) { drag = D_TEMPO; tempoX = x; tempoBpm = M.g.bpm; }
+        else if (x < TAB_X) openPicker(true);
         else { enterView((View)constrain((x - TAB_X) / TAB_W, 0, 3)); }
         return;
     }
@@ -1311,9 +1419,8 @@ static void onDown(int x, int y)
             break;
         case V_MIX: {
             int t = constrain(x / MIX_W, 0, 7);
-            int by = FAD_Y + FAD_H + 4;
-            if (y >= by) {
-                if (x - t * MIX_W < 20) send1(GV_MUTE, t);
+            if (y >= MIX_BY - 2) {
+                if (y < MIX_BY + MIX_BH + 1) send1(GV_MUTE, t);
                 else send1(GV_SOLO, t);
             } else if (y < FAD_Y) send1(GV_SELECT, t);
             else { drag = D_FADER; dragTrack = t; }
@@ -1425,6 +1532,13 @@ static void pollTouch()
 void setup()
 {
     setCpuFrequencyMhz(240);
+#ifdef CYD_S3
+    s3link.begin(Serial, GV_BAUD, 8192);
+    USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
+    USBSerial.begin(115200);
+    prefs.begin("groove", false);
+    cyds3::begin(tft, 160);   // the maker's panel set-up, this panel's VCOM, the right way up
+#else
     Serial.setRxBufferSize(8192);
     Serial.begin(GV_BAUD);
     pinMode(0, INPUT_PULLUP);
@@ -1440,6 +1554,7 @@ void setup()
     tft.setBrightness(150);
     calOk = prefs.getBytes("cal", cal, sizeof cal) == sizeof cal;
     if (!calOk || digitalRead(0) == LOW) calibrate();   // hold BOOT at power-on to calibrate again
+#endif
     cell.setColorDepth(16);
     cell.createSprite(CELL_P - 2, ROW_H - 2);
     strip.setColorDepth(16);
@@ -1462,6 +1577,50 @@ static void sendShot()
     }
 }
 
+#ifdef CYD_S3
+// The PC's test commands over the board's USB (the link is UART0): S a screenshot (the panel read back),
+// D a demo song (no Cardputer needed), V<n> a view, T<x lo, x hi, y lo, y hi> a tap.
+static void usbPoll()
+{
+    while (USBSerial.available()) {
+        int c = USBSerial.read();
+        if (c == 'S') {
+            static uint16_t line[W];
+            USBSerial.setTxTimeoutMs(200);
+            USBSerial.write((const uint8_t *)"SHOT\n", 5);
+            for (int y = 0; y < H; y++) { tft.readRect(0, y, W, 1, line); USBSerial.write((const uint8_t *)line, sizeof line); }
+            USBSerial.flush();
+            USBSerial.setTxTimeoutMs(0);
+        } else if (c == 'D') {
+            memset(&M, 0, sizeof M);
+            M.g.bpm = 112, M.g.sel = 0, M.g.pattern = 0, M.g.next = 2;
+            for (int t = 0; t < GV_TRACKS; t++) M.prm[t][P_7_LEVEL] = 60 + t * 8;
+            for (int p = 0; p < 3; p++)
+                for (int st = 0; st < GV_STEPS; st++) {
+                    if (st % 4 == 0) M.pat[p][0][st].f = ST_ON;
+                    if (st % 8 == 4) M.pat[p][1][st].f = ST_ON;
+                    if (st % 2 == p % 2) M.pat[p][2][st].f = ST_ON;
+                    if (p == 1 && st % 3 == 0) { M.pat[p][4][st].f = ST_ON; M.pat[p][4][st].n = st % 7; }
+                }
+            M.g.mute = 0x20, M.g.solo = 0x00;
+            Q.mode = QM_STUDIO, Q.views = 0xFF, Q.tracks = 0xFF;
+            haveSong = true, needFull = true;
+        } else if (c == 'V') {
+            uint32_t t0 = millis();
+            while (!USBSerial.available() && millis() - t0 < 200) {}
+            int v = USBSerial.read() - '0';
+            if (v >= 0 && v < 4) { picker = false; enterView((View)v); }
+        } else if (c == 'T') {
+            uint8_t b[4];
+            uint32_t t0 = millis();
+            int n = 0;
+            while (n < 4 && millis() - t0 < 200) if (USBSerial.available()) b[n++] = USBSerial.read();
+            if (n == 4) { int x = b[0] | b[1] << 8, y = b[2] | b[3] << 8; onDown(x, y); onUp(x, y); }
+        }
+    }
+}
+#endif
+
 void loop()
 {
     static uint32_t lastReq = 0, lastAnim = 0, lastMeter = 0;
@@ -1469,7 +1628,13 @@ void loop()
     if (shotPending) { shotPending = false; sendShot(); }
     if (pendingView >= 0) { int v = pendingView; pendingView = -1; enterView((View)v); }
     if (tapX >= 0) { int x = tapX, y = tapY; tapX = tapY = -1; onDown(x, y); onUp(x, y); }
+#ifdef CYD_S3
+    usbPoll();
+#endif
     if (!haveSong) {
+#ifdef CYD_S3
+        s3link.try_other(Serial, GV_BAUD);   // nothing heard yet: maybe the wires are the other way round
+#endif
         if (millis() - lastReq > 500) { lastReq = millis(); send(GV_REQ_SYNC, nullptr, 0); }
         return;
     }
@@ -1500,6 +1665,14 @@ void loop()
         needGrid = needLabels = false;
         if (needTop) { needTop = false; drawTop(); }
         if (t0 - lastMeter >= 33) { lastMeter = t0; drawListen(false); drawStrip(); }
+        return;
+    }
+    if (picker) {   // the picker covers the views: only the bar (and the picker, when patterns change) update
+        if (needTop) { needTop = false; drawTop(); }
+        if (needGrid) { needGrid = false; drawPicker(); }
+        needLabels = needBanner = false;
+        static uint32_t lastHl = 0;
+        if (t0 - lastHl >= 50) { lastHl = t0; drawHighlight(); }
         return;
     }
     if (needBanner) { needBanner = false; drawStrip(); }

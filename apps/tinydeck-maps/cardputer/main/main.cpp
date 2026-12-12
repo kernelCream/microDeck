@@ -86,6 +86,9 @@ static void wait_for_room(int next)
 
 // what the CYD says
 static volatile bool s_hello = true, s_touched;
+// what a touch on the CYD asks (ML_DO), handed from the link's task to the main one
+struct Do { uint8_t what, a[15]; uint8_t n; };
+static QueueHandle_t s_dos;
 static SemaphoreHandle_t s_mux;   // the view below, and the wanted tiles
 static struct {
     uint32_t x, y;
@@ -115,6 +118,13 @@ static void rx_task(void *)
             switch (type) {
                 case ML_HELLO: s_hello = true; s_cyd_read = 0; s_ack_offset = (int32_t)s_tx_total; break;   // it counts from 0 again
                 case ML_TOUCH: s_touched = true; break;
+                case ML_DO:
+                    if (len >= 1 && s_dos) {
+                        Do d = {p[0], {0}, (uint8_t)(len - 1 > 15 ? 15 : len - 1)};
+                        memcpy(d.a, p + 1, d.n);
+                        xQueueSend(s_dos, &d, 0);
+                    }
+                    break;
                 case ML_ACK: if (len >= 4) s_cyd_read = ml_get32(p); break;
                 case ML_WANT:
                     if (len >= 4) {
@@ -203,6 +213,7 @@ static void link_start()
     uart_param_config(PORT, &cfg);
     uart_set_pin(PORT, PIN_CYD_TX, PIN_CYD_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     gpio_set_pull_mode((gpio_num_t)PIN_CYD_RX, GPIO_PULLUP_ONLY);
+    if (!s_dos) s_dos = xQueueCreate(8, sizeof(Do));
     xTaskCreatePinnedToCore(rx_task, "mlrx", 4096, nullptr, 11, nullptr, 0);
     xTaskCreatePinnedToCore(tile_task, "tiles", 6144, nullptr, 9, nullptr, 0);
 }
@@ -500,6 +511,86 @@ static void input_task(void *)
 
 static void before_home() { save_prefs(); }
 
+// ---------------------------------------------------------------- the CYD's touch: what's open, and what a tap asks
+static uint32_t s_list_hash;
+static void send_list(bool force)
+{
+    static uint8_t m[ML_MAX];
+    int k = 0;
+    uint8_t kind = s_mode == CITIES ? LK_CITIES : s_mode == SEARCH ? LK_SEARCH : LK_NONE;
+    int n = 0, first = 0, sel = 0;
+    if (kind == LK_CITIES) {
+        n = (int)s_cities.size(), sel = s_csel;
+        first = sel > 10 ? sel - 10 : 0;
+        if (n - first > 20) n = first + 20;
+    } else if (kind == LK_SEARCH) n = s_nres > 12 ? 12 : s_nres, sel = s_rsel;
+    m[k++] = kind;
+    m[k++] = (uint8_t)sel;
+    m[k++] = (uint8_t)first;
+    m[k++] = (uint8_t)(n - first);
+    m[k++] = (uint8_t)((kind == LK_CITIES && s_pack_id ? LF_BACK : 0) | (kind == LK_SEARCH && s_search_due ? LF_BUSY : 0));
+    auto put = [&](const char *t, int cap) {
+        int a = (int)strlen(t);
+        if (a > cap) a = cap;
+        if (k + 1 + a > (int)sizeof m) a = (int)sizeof m - k - 1;
+        m[k++] = (uint8_t)a;
+        memcpy(m + k, t, a);
+        k += a;
+    };
+    put(kind == LK_SEARCH ? s_query : "", 60);
+    char d[48];
+    for (int i = first; i < n && k < (int)sizeof m - 90; i++) {
+        if (kind == LK_CITIES) {
+            const pack::City &c = s_cities[i];
+            snprintf(d, sizeof d, "%s%s%.0f MB", c.region.c_str(), c.region.empty() ? "" : ", ", c.bytes / 1048576.0);
+            put(c.name.c_str(), 43);
+            put(d, 39);
+        } else {
+            put(s_res[i].name, 43);
+            put(s_res[i].detail, 39);
+        }
+    }
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < k; i++) h = (h ^ m[i]) * 16777619u;
+    if (!force && h == s_list_hash) return;
+    s_list_hash = h;
+    send(ML_LIST, m, k);
+}
+
+static void touch_do(const Do &d)
+{
+    switch (d.what) {
+        case DO_NIGHT: {
+            s_night = !s_night;
+            uint8_t s3[3] = {(uint8_t)s_night, CYD_BRIGHT, (uint8_t)s_debug};
+            send(ML_SET, s3, 3);
+            save_prefs();
+            break;
+        }
+        case DO_SEARCH: if (s_mode == MAP && s_pack_id) start_search(0); break;
+        case DO_CITIES: if (s_mode == MAP || s_mode == SEARCH) { if (s_mode == SEARCH) end_search(false); s_mode = CITIES; save_prefs(); } break;
+        case DO_PICK:
+            if (d.n < 1) break;
+            if (s_mode == CITIES && d.a[0] < s_cities.size()) { s_csel = d.a[0]; open_city(s_csel); }
+            else if (s_mode == SEARCH && d.a[0] < s_nres) { s_rsel = d.a[0]; end_search(true); }
+            break;
+        case DO_BACK:
+            if (s_mode == SEARCH) end_search(false);
+            else if (s_mode == CITIES && s_pack_id) s_mode = MAP;
+            break;
+        case DO_PIN:   // a pin dropped by a long press: the CYD shows it already
+            if (d.n >= 10) {
+                s_pin.on = true;
+                s_pin.x = ml_get32(d.a), s_pin.y = ml_get32(d.a + 4), s_pin.z = ml_get16(d.a + 8) / 256.0f;
+                snprintf(s_pin.name, sizeof s_pin.name, "Dropped pin");
+            }
+            break;
+        case DO_UNPIN:
+            if (s_pin.on) { s_pin.on = false; send_goto(0, 0, 0, MG_UNPIN | MG_NOMOVE); }
+            break;
+    }
+}
+
 static void main_task(void *)
 {
     uint32_t last_batt = 0, last_mount = 0, last_input = 0, last_save = 0, frame = 0;
@@ -518,13 +609,19 @@ static void main_task(void *)
             }
         }
         if (s_touched) { s_touched = false; s_last_key = now; if (s_dim) { s_dim = false; lcd::brightness(BRIGHT); } }
+        {
+            Do d;
+            while (s_dos && xQueueReceive(s_dos, &d, 0)) { touch_do(d); s_last_key = now; }
+        }
         // the CYD (re)started: tell it everything
         if (s_hello) {
             s_hello = false;
             send_pack();
             if (s_view.at) send_goto(s_view.x, s_view.y, s_view.z, 0);
             if (s_pin.on) send_goto(s_pin.x, s_pin.y, s_pin.z, MG_PIN | MG_NOMOVE);
+            send_list(true);
         }
+        send_list(false);   // cities or search open: the CYD shows them to tap
         // moving: the keys held now
         uint8_t bits = s_mode == MAP ? held_bits() : 0;
         if (bits) s_last_key = now;

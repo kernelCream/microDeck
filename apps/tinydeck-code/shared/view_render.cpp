@@ -334,11 +334,12 @@ static void draw_tabs(const VModel &m, const Band &b)
     int total = tab_layout(m.tab, m.st.ntabs, m.st.active, x);
     // keep the active tab in view
     int shift = 0;
-    if (m.st.ntabs && x[m.st.active + 1] > CD_W) shift = x[m.st.active + 1] - CD_W;
+    if (m.st.ntabs && x[m.st.active + 1] > CD_TABS_W) shift = x[m.st.active + 1] - CD_TABS_W;
     (void)total;
     for (int t = 0; t < m.st.ntabs; t++) {
         int x0 = x[t] - shift, w = x[t + 1] - x[t];
-        if (x0 + w <= 0 || x0 >= CD_W) continue;
+        if (x0 + w <= 0 || x0 >= CD_TABS_W) continue;
+        if (x0 + w > CD_TABS_W) w = CD_TABS_W - x0;
         bool act = t == m.st.active;
         bool dirty = (m.st.dirty >> t) & 1;
         fill(b, x0, 0, w, CD_TABS_H - (act ? 0 : 1), C(act ? UI_TAB_ACTIVE : UI_TAB_INACT));
@@ -349,11 +350,18 @@ static void draw_tabs(const VModel &m, const Band &b)
         if (dirty) disc(b, x0 + w - 12, 11, 3, C(act ? 0xFFFFFF : UI_TEXT_DIM));
         else if (act) ui_text(b, x0 + w - 15, 15, "\x83", C(UI_TEXT_DIM), 0);   // the close cross
     }
-    if (m.st.running) {   // a run badge at the right
-        int w = ui_text_w("Running", 0) + 18;
-        fill(b, CD_W - w - 4, 4, w, 14, C(UI_RUN));
-        ui_text(b, CD_W - w + 1, 15, "\x8f Running", C(0xFFFFFF), 0);
+    // the buttons: run (stop while a program runs) and the command menu
+    fill(b, CD_BTN_RUN_X, 0, CD_W - CD_BTN_RUN_X, CD_TABS_H - 1, C(UI_CHROME_BG));
+    fill(b, CD_BTN_RUN_X, 0, 1, CD_TABS_H - 1, C(UI_BORDER));
+    if (m.st.running) {
+        fill(b, CD_BTN_RUN_X + 4, 3, CD_BTN_W - 8, CD_TABS_H - 7, C(UI_RUN));
+        fill(b, CD_BTN_RUN_X + CD_BTN_W / 2 - 4, 7, 8, 8, C(0xFFFFFF));   // stop
+    } else {
+        // play: a triangle, pointing right
+        int cx = CD_BTN_RUN_X + CD_BTN_W / 2 - 4, cy = 10;
+        for (int dx = 0; dx < 9; dx++) { int half = (9 - dx) * 5 / 9; fill(b, cx + dx, cy - half, 1, 2 * half + 1, C(0x89D185)); }
     }
+    for (int k = 0; k < 3; k++) disc(b, CD_BTN_MENU_X + CD_BTN_W / 2 - 6 + k * 6, 11, 1, C(UI_TEXT));   // the menu: three dots
 }
 
 static void draw_code(const VModel &m, const Band &b, uint32_t ms)
@@ -488,9 +496,10 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
     const CdOvl &o = m.ov;
     switch (o.kind) {
         case OV_PALETTE: case OV_QUICKOPEN: case OV_GOTO: case OV_INPUT: {
-            int w = 288, x = (CD_W - w) / 2, y = 4, ih = 18;
-            int n = o.nitems, rowh = 18;
-            int h = 8 + ih + (n ? 4 + n * rowh : 0) + (o.kind == OV_INPUT || o.kind == OV_GOTO || !n ? 18 : 0) + 4;
+            OvlGeom G = ovl_geom(o);
+            int w = G.w, x = G.x, y = G.y, ih = 18;
+            int n = o.nitems, rowh = G.rowh;
+            int h = G.h;
             if (b.y0 >= y + h + 6) return;
             shadow(b, x, y, w, h);
             fill(b, x, y, w, h, C(UI_WIDGET_BG));
@@ -516,7 +525,8 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
                 ui_text(b, x + 10, ly + 12, o.kind == OV_INPUT ? m.ov_title : (n ? "" : (o.kind == OV_QUICKOPEN || o.kind == OV_PALETTE ? "No matching results" : m.ov_title)), C(UI_TEXT_DIM), 0, w - 20);
                 ly += 18;
             }
-            for (int k = 0; k < n; k++) item_row(b, x + 2, ly + k * rowh, w - 4, rowh, m.item[k], k == o.sel - o.first, true, false);
+            for (int k = 0; k < n; k++) item_row(b, G.row_x, G.list_y + k * rowh, G.row_w, rowh, m.item[k], k == o.sel - o.first, true, false);
+            (void)ly;
             // "more" hint
             if (o.total > n) {
                 char t[24];
@@ -531,12 +541,8 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
         case OV_COMPLETE: {
             int n = o.nitems;
             if (!n) return;
-            int rowh = 15, w = 230, h = n * rowh + 2;
-            int x = CD_TEXT_X + o.anchor_col * CD_CW - 20;
-            if (x + w > CD_W - 2) x = CD_W - 2 - w;
-            if (x < 2) x = 2;
-            int y = CD_CODE_Y + (o.anchor_row + 1) * CD_LH + 1;
-            if (y + h > CD_H - 2) y = CD_CODE_Y + o.anchor_row * CD_LH - h - 1;
+            OvlGeom G = ovl_geom(o);
+            int rowh = G.rowh, w = G.w, h = G.h, x = G.x, y = G.y;
             if (b.y1 <= y - 4 || b.y0 >= y + h + 6) return;
             shadow(b, x, y, w, h);
             fill(b, x, y, w, h, C(UI_WIDGET_BG));
@@ -554,7 +560,8 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
         }
         case OV_FIND: {
             bool rep = m.ov_title[0] != 0 || o.anchor_row == 1;
-            int w = 236, h = rep ? 50 : 28, x = CD_W - w - 16, y = CD_TABS_H;
+            OvlGeom G = ovl_geom(o);
+            int w = G.w, h = G.h, x = G.x, y = G.y;
             if (b.y0 >= y + h + 6) return;
             shadow(b, x, y, w, h);
             fill(b, x, y, w, h, C(UI_WIDGET_BG));
@@ -575,16 +582,21 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
             if (o.anchor_col & 1) { fill(b, ax, y + 7, 18, 14, C(0x0B4A7F)); frame(b, ax, y + 7, 18, 14, C(UI_ACCENT)); }
             ui_text(b, ax + 2, y + 18, "Aa", C(UI_TEXT), 0);
             const char *cnt = m.item[0].label;
-            ui_text(b, ix + iw + 6, y + 18, o.nitems ? cnt : "No results", C(o.total || !m.ov_input[0] ? UI_TEXT : UI_ERROR), 0, 60);
-            ui_text(b, x + w - 30, y + 18, "\x8a\x8b", C(UI_TEXT), 0);
-            ui_text(b, x + w - 12, y + 18, "\x83", C(UI_TEXT), 0);
-            if (rep) ui_text(b, ix + iw + 6, y + 40, "Enter / Ctrl+Enter: all", C(UI_TEXT_DIM), 0, 96);
+            ui_text(b, ix + iw + 6, y + 18, o.nitems ? cnt : "No results", C(o.total || !m.ov_input[0] ? UI_TEXT : UI_ERROR), 0, find_key_x(G, 0) - (ix + iw + 8));
+            static const char *const KEYS[3] = {"\x8a", "\x8b", "\x83"};   // previous, next, close
+            for (int k = 0; k < 3; k++) {
+                int kx = find_key_x(G, k);
+                fill(b, kx + 1, y + 4, FIND_KEY - 2, FIND_KEY - 2, C(0x2C2C2C));
+                ui_text(b, kx + FIND_KEY / 2 - ui_text_w(KEYS[k], 0) / 2, y + 18, KEYS[k], C(UI_TEXT), 0);
+            }
+            if (rep) ui_text(b, ix + iw + 6, y + 40, "Enter / Ctrl+Enter: all", C(UI_TEXT_DIM), 0, w - iw - 20);
             break;
         }
         case OV_MESSAGE: {
             // a notification at the bottom right
             int n = o.nitems;
-            int w = 260, h = 26 + n * 13, x = CD_W - w - 6, y = CD_H - h - 6;
+            OvlGeom G = ovl_geom(o);
+            int w = G.w, h = G.h, x = G.x, y = G.y;
             if (b.y1 <= y - 4) return;
             shadow(b, x, y, w, h);
             fill(b, x, y, w, h, C(UI_WIDGET_BG));
@@ -598,7 +610,8 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
         }
         case OV_CONFIRM: {
             int n = o.nitems;
-            int w = 250, h = 72, x = (CD_W - w) / 2, y = 70;
+            OvlGeom G = ovl_geom(o);
+            int w = G.w, h = G.h, x = G.x, y = G.y;
             if (b.y1 <= y - 4 || b.y0 >= y + h + 6) return;
             fill_a(b, 0, b.y0, CD_W, b.y1 - b.y0, 0, 12);
             shadow(b, x, y, w, h);
@@ -608,15 +621,16 @@ static void draw_overlay(const VModel &m, const Band &b, uint32_t ms)
             ui_text(b, x + 14, y + 21, "!", C(0x1F1F1F), 2);
             ui_text(b, x + 30, y + 21, m.ov_title, C(0xFFFFFF), 1, w - 38);
             ui_text(b, x + 30, y + 37, m.ov_input, C(UI_TEXT_DIM), 0, w - 38);
-            int bx = x + w - 8;
-            for (int k = n - 1; k >= 0; k--) {
-                int bw = ui_text_w(m.item[k].label, 0) + 18;
-                bx -= bw;
+            const char *labels[VM_ITEMS];
+            for (int k = 0; k < n && k < VM_ITEMS; k++) labels[k] = m.item[k].label;
+            for (int k = 0; k < n && k < VM_ITEMS; k++) {
+                int bx, bw;
+                confirm_btn(G, labels, n, k, &bx, &bw);
                 bool s = k == o.sel;
-                fill(b, bx, y + h - 24, bw, 18, C(s ? UI_ACCENT : 0x313131));
-                if (s) frame(b, bx, y + h - 24, bw, 18, C(0x4DAAFC));
-                ui_text(b, bx + 9, y + h - 11, m.item[k].label, C(0xFFFFFF), 0);
-                bx -= 6;
+                int by = y + h - CONFIRM_BTN_H - 8;
+                fill(b, bx, by, bw, CONFIRM_BTN_H, C(s ? UI_ACCENT : 0x313131));
+                if (s) frame(b, bx, by, bw, CONFIRM_BTN_H, C(0x4DAAFC));
+                ui_text(b, bx + bw / 2 - ui_text_w(labels[k], 0) / 2, by + 16, labels[k], C(0xFFFFFF), 0);
             }
             break;
         }
@@ -635,15 +649,21 @@ static void draw_welcome(const VModel &m, const Band &b)
     }
     ui_text(b, 22, 52, "TinyDeck Code", C(0xE0E0E0), 1);
     ui_text(b, 22, 68, "Editing evolved, pocket sized", C(UI_TEXT_DIM), 0);
-    ui_text(b, 22, 96, "Start", C(0xE0E0E0), 2);
+    ui_text(b, 22, 90, "Start", C(0xE0E0E0), 2);
+    // tap one, or use its keys
     struct L { const char *a, *k; };
-    static const L S[] = {{"New File...", "Ctrl+N"}, {"Open File...", "Ctrl+P"}, {"Run the examples", "Opt: Explorer"}, {"All commands", "Alt+P"}};
-    for (int i = 0; i < 4; i++) {
-        ui_text(b, 22, 112 + i * 14, S[i].a, C(0x4DAAFC), 0);
-        ui_text(b, 132, 112 + i * 14, S[i].k, C(UI_TEXT_DIM), 0);
+    static const L S[CD_WEL_N] = {{"New File...", "Ctrl+N"}, {"Open File...", "Ctrl+P"}, {"The Examples", "Alt+E"}, {"All Commands", "Alt+P"}};
+    for (int i = 0; i < CD_WEL_N; i++) {
+        int y = CD_WEL_Y + i * (CD_WEL_H + 4);
+        fill(b, CD_WEL_X, y, CD_WEL_W, CD_WEL_H, C(0x262626));
+        fill(b, CD_WEL_X, y, 2, CD_WEL_H, C(0x4DAAFC));
+        ui_text(b, CD_WEL_X + 12, y + 17, S[i].a, C(0x4DAAFC), 1);
+        ui_text(b, CD_WEL_X + CD_WEL_W - 8 - ui_text_w(S[i].k, 0), y + 17, S[i].k, C(UI_TEXT_DIM), 0);
     }
-    ui_text(b, 22, 186, "Lua 5.4  -  programs draw on this screen", C(UI_TEXT_DIM), 0);
-    ui_text(b, 22, 200, "and the Cardputer's; Ctrl+R runs, Esc stops", C(UI_TEXT_DIM), 0);
+    ui_text(b, 212, 112, "Lua 5.4: programs", C(UI_TEXT_DIM), 0);
+    ui_text(b, 212, 126, "draw on this screen", C(UI_TEXT_DIM), 0);
+    ui_text(b, 212, 140, "and the Cardputer's.", C(UI_TEXT_DIM), 0);
+    ui_text(b, 212, 162, "\x8f runs, \x90 stops", C(UI_TEXT_DIM), 0);
 }
 
 void vm_band(const VModel &m, uint16_t *out, int y0, int y1, bool swap, uint32_t ms)
@@ -654,6 +674,12 @@ void vm_band(const VModel &m, uint16_t *out, int y0, int y1, bool swap, uint32_t
             const uint8_t *src = m.canvas + y * CD_W;
             uint16_t *dst = out + (y - y0) * CD_W;
             for (int x = 0; x < CD_W; x++) dst[x] = m.pal[src[x]];
+        }
+        // the stop key (or, once the program ended, the way back to the editor), over the picture
+        if (y1 > CD_STOP_Y && y0 < CD_STOP_Y + CD_STOP_H) {
+            fill_a(b, CD_STOP_X, CD_STOP_Y, CD_STOP_W, CD_STOP_H, 0, 20);
+            if (m.st.running) fill(b, CD_STOP_X + CD_STOP_W / 2 - 5, CD_STOP_Y + CD_STOP_H / 2 - 5, 10, 10, C(0xFFFFFF));
+            else ui_text(b, CD_STOP_X + CD_STOP_W / 2 - 4, CD_STOP_Y + 17, "\x83", C(0xFFFFFF), 1);
         }
     } else if (m.st.mode == MODE_WELCOME || !m.st.ntabs) {
         draw_welcome(m, b);

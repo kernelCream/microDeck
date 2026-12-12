@@ -8,6 +8,7 @@
 #include "esp_chip_info.h"
 #include "esp_partition.h"
 #include "esp_app_desc.h"
+#include "esp_ota_ops.h"
 #include "esp_sntp.h"
 #include "esp_heap_caps.h"
 #include "esp_mac.h"
@@ -154,15 +155,19 @@ public:
 
     static std::string installed()
     {
-        std::string s = "#Firmwares on this TinyDeck\n";
-        for (int i = 0; i < A_COUNT; i++) {
-            if (APPS[i].kind != K_FIRMWARE) continue;
-            const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, APPS[i].cp_slot);
-            char b[64];
-            snprintf(b, sizeof b, "%-10s %s  %d KB slot\n", APPS[i].name, launch::installed(i) ? "ready  " : "missing", p ? (int)(p->size / 1024) : 0);
+        // the app slots: what each holds (the apps themselves live on the SD card)
+        std::string s = "#App slots in this TinyDeck's flash\n";
+        const char *const SLOTS[3] = {"maps", "notes", "sd"};
+        for (const char *sl : SLOTS) {
+            const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, sl);
+            if (!p) continue;
+            esp_app_desc_t d;
+            char b[80];
+            bool have = esp_ota_get_partition_description(p, &d) == ESP_OK;
+            snprintf(b, sizeof b, "%-6s %4d KB  %s\n", sl, (int)(p->size / 1024), have ? d.project_name : "empty");
             s += b;
         }
-        s += "\nHold G0 for 2 s in any of them\nto come back here.\n";
+        s += "\nThe apps are on the SD card\n(/tinydeck/apps). Hold G0 for 2 s\nin any of them to come back here.\n";
         return s;
     }
     static std::string about()

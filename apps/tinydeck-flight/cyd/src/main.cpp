@@ -4,6 +4,10 @@
 // while the next band renders.
 //
 // Touch: tap = next view, drag = look around, hold = the Cardputer's menu.
+//
+// Boards: the classic CYD (ESP32-2432S028), the CYD-C5 (-DCYD_C5) and the CYD-S3 (Hosyond ESP32-S3 2.8" IPS,
+// -DCYD_S3: capacitive touch, link on IO43/44 either way round, the panel set up like TinyDeck Home's by
+// home/tinydeck-home/boards/cyd_s3_board.h).
 #include "tdk_return_cyd.h"
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -12,6 +16,47 @@
 #include "render.h"
 #include "camera.h"
 #include "cockpit.h"
+#if defined(CYD_S3)
+#include "cyd_s3_board.h"
+#ifndef DISPLAY_HZ
+#define DISPLAY_HZ 80000000
+#endif
+class LGFX : public cyds3::Device {
+public:
+    LGFX() : cyds3::Device(DISPLAY_HZ) {}
+};
+static LGFX tft;
+static cyds3::Link s3link;   // the link's two pins, whichever way round they are
+static uint32_t displayHz = DISPLAY_HZ;
+static const char *displayCheckLog80 = "-", *displayCheckLog40 = "-";
+static void pickDisplaySpeed() {}   // the maker's panel takes 80 MHz (Home checks it at every start)
+#if defined(BENCH)
+// the benchmark's prints, from every file (s3_usb_print.h is included into each), go to USB: UART0 is the link
+#include <stdarg.h>
+#undef printf
+extern "C" int usb_printf(const char *f, ...)
+{
+    char b[256];
+    va_list a;
+    va_start(a, f);
+    int n = vsnprintf(b, sizeof b, f, a);
+    va_end(a);
+    USBSerial.write((const uint8_t *)b, n < (int)sizeof b ? n : sizeof b - 1);
+    return n;
+}
+#define printf usb_printf
+#endif
+#elif defined(CYD_C5)
+// the CYD-C5 (NiceMCU-C5 2.8" IPS): its board, shared with Home (cyd_c5_board.h)
+#include "cyd_c5_board.h"
+#include "esp_cpu.h"
+#define xthal_get_ccount() esp_cpu_get_cycle_count()
+typedef LGFX_C5 LGFX;
+static LGFX tft;
+static uint32_t displayHz = C5_DISPLAY_HZ;
+static const char *displayCheckLog80 = "-", *displayCheckLog40 = "-";
+static void pickDisplaySpeed() {}
+#else
 #ifndef DISPLAY_HZ
 #define DISPLAY_HZ 80000000   // tried at start-up and checked by reading back; 40 MHz if it fails
 #endif
@@ -99,6 +144,7 @@ static void pickDisplaySpeed()
     if (fast && safe) displayHz = DISPLAY_HZ;
     tft.setWriteHz(displayHz);
 }
+#endif
 static Preferences prefs;
 namespace F = lgfx::fonts;
 
@@ -127,6 +173,9 @@ static void pollLink()
         uint8_t c = (uint8_t)Serial.read();
         tdk_home_feed(c);
         if (!fl_feed(&ps, c, &type, &p, &len)) continue;
+#ifdef CYD_S3
+        s3link.heard();
+#endif
         if (type == FL_STATE && len >= (int)sizeof(fl_state_t)) {
             memcpy(&S, p, sizeof S);
             S_at = millis();
@@ -141,6 +190,18 @@ static void pollLink()
     }
 }
 
+#if defined(CYD_S3)
+// capacitive (FT6336): the first finger, in screen coordinates
+static bool touchXY(int *x, int *y)
+{
+    cyds3::Touch t = cyds3::read_touch(tft);
+    if (!t.n) return false;
+    *x = t.x[0], *y = t.y[0];
+    return true;
+}
+#elif defined(CYD_C5)
+static bool touchXY(int *x, int *y) { return c5_touch_read(x, y); }
+#else
 // ---------------------------------------------------------------- touch (XPT2046, calibration shared with Groove)
 constexpr int T_CLK = 25, T_MOSI = 32, T_MISO = 39, T_CS = 33, T_IRQ = 36;
 static float cal[6];
@@ -185,6 +246,7 @@ static bool touchXY(int *x, int *y)
     return true;
 }
 
+#endif
 static void pollTouch()
 {
     static bool down = false;
@@ -395,8 +457,25 @@ static void bench()
 void setup()
 {
     setCpuFrequencyMhz(240);
+#if defined(CYD_S3)
+    // the world's maps in internal RAM while they fit (PSRAM is several times slower for the renderer's
+    // reads); anything over 256 KB, or once internal RAM runs out, goes to PSRAM
+    heap_caps_malloc_extmem_enable(256 * 1024);
+    s3link.begin(Serial, FL_BAUD, 4096);
+    USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
+    USBSerial.begin(115200);
+    cyds3::begin(tft, 170);   // the maker's panel set-up, this panel's VCOM, the right way up
+#else
     Serial.setRxBufferSize(4096);
     Serial.begin(FL_BAUD);
+#endif
+#if defined(CYD_S3)
+#elif defined(CYD_C5)
+    c5_touch_begin();
+    tft.init();
+    tft.setRotation(C5_ROTATION);
+    tft.setBrightness(255);
+#else
     pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
     digitalWrite(T_CS, HIGH);
     // the touch calibration TinyDeck Groove stored (same CYD), if there is one
@@ -406,17 +485,20 @@ void setup()
     tft.init();
     tft.setRotation(3);
     tft.setBrightness(160);
+#endif
     pickDisplaySpeed();
     for (auto &b : bufs) b = (uint16_t *)heap_caps_malloc(BANDW * RH * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     cockpit_init();
     for (int &v : split) v = BANDW / 2;
     over.setColorDepth(16);
     mainTask = xTaskGetCurrentTaskHandle();
-    xTaskCreatePinnedToCore(workerTask, "render2", 10240, nullptr, 5, &worker, 0);
+    xTaskCreatePinnedToCore(workerTask, "render2", 10240, nullptr, 5, &worker, 0);   // the CYD-C5's one core: it takes turns
 #ifdef BENCH
     tft.startWrite();
+#ifndef CYD_S3
     Serial.end();
     Serial.begin(115200);
+#endif
     delay(300);
     bench();
 #endif
@@ -432,6 +514,9 @@ void loop()
     static uint32_t lastFrame = millis();
     pollLink();
     if (!haveState) {
+#ifdef CYD_S3
+        s3link.try_other(Serial, FL_BAUD);   // nothing heard yet: maybe the wires are the other way round
+#endif
         if (millis() - lastReq > 500) { lastReq = millis(); send(FL_REQ, nullptr, 0); }
         delay(5);
         return;

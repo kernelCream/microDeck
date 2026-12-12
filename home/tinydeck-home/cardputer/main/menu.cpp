@@ -159,6 +159,16 @@ void TextPage::key(const kbd::Event &e)
     else if (e.nav == kbd::N_BACK || e.nav == kbd::N_OK || e.nav == kbd::N_LEFT) nav::pop();
 }
 
+void TextPage::touch(uint8_t action, uint8_t index)
+{
+    if (action == TA_BACK) nav::pop();
+    else if (action == TA_SCROLL) {   // a finger dragging the page
+        scroll_ += index - 128;
+        if (scroll_ < 0) scroll_ = 0;
+        dirty_ = true;
+    }
+}
+
 void TextPage::draw(Gfx &g)
 {
     uint16_t acc = sys::accent();

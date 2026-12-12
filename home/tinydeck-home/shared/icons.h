@@ -73,8 +73,23 @@ struct Mask {
     uint32_t used = 0;
     uint8_t *a = nullptr;
 };
-constexpr int CACHE_N = 96;
-constexpr int CACHE_BYTES = 24 * 1024;
+// the CYD-C5 keeps every mask it will need (made once at start: no FPU there, so making one is slow), in PSRAM
+#ifndef SDF_CACHE_N
+#define SDF_CACHE_N 96
+#endif
+#ifndef SDF_CACHE_BYTES
+#define SDF_CACHE_BYTES (24 * 1024)
+#endif
+#ifdef SDF_MASKS_IN_PSRAM
+}  // namespace sdf
+#include "esp_heap_caps.h"
+namespace sdf {
+inline void *mask_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
+#else
+inline void *mask_alloc(size_t n) { return malloc(n); }
+#endif
+constexpr int CACHE_N = SDF_CACHE_N;
+constexpr int CACHE_BYTES = SDF_CACHE_BYTES;
 struct Cache { Mask m[CACHE_N]; int bytes = 0; uint32_t tick = 0; };
 inline Cache &cache() { static Cache c; return c; }
 
@@ -101,7 +116,7 @@ template <class Fn> inline Mask *mask_for(int icon, float cx, float cy, float s,
         free(old->a); old->a = nullptr; C.bytes -= old->w * old->h;
         if (!free_slot) free_slot = old;
     }
-    uint8_t *buf = (uint8_t *)malloc(need);
+    uint8_t *buf = (uint8_t *)mask_alloc(need);
     if (!free_slot || !buf) { free(buf); return nullptr; }
     // 4 x 4 blocks: one sample at the block's centre settles a block that is wholly outside or inside
     // (every field here is a true distance or a lower bound on it); only blocks on an edge go per pixel
@@ -239,8 +254,8 @@ template <class Fn> inline void render(Gfx &g, int icon, float cx, float cy, flo
     if (Mask *m = find_mask(icon, s4, fx, fy)) { blit(g, *m, cx, cy, c); return; }
     // a big icon at a new size: if it is only passing through (an animation), scale one we have; make
     // the exact mask once the size has held for a frame
-    static struct { int16_t s4; uint32_t frame; } pend[16] = {};
-    Mask *near = s > 16 && icon >= 0 && icon < 16 ? nearest_mask(icon, s4) : nullptr;
+    static struct { int16_t s4; uint32_t frame; } pend[32] = {};
+    Mask *near = s > 16 && icon >= 0 && icon < 32 ? nearest_mask(icon, s4) : nullptr;
     if (near) {
         auto &p = pend[icon];
         bool held = p.s4 == s4 && gfx_frame() != p.frame;
@@ -378,6 +393,81 @@ inline void draw_icon(Gfx &g, int id, float cx, float cy, float s, uint16_t c, u
                 return d;
             });
             break;
+        case I_FOLDER:    // a folder: its tab, its body
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = box(x, y, 2.5f, 6.5f, 19, 13.5f, 2.2f);
+                return U(d, box(x, y, 2.5f, 4.5f, 8.2f, 4, 1.6f));
+            });
+            break;
+        case I_DOC:       // a page with its corner folded and two lines of text
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = box(x, y, 5, 2.5f, 14, 19, 2);
+                d = fmaxf(d, (x - y - 10.5f) * 0.7071f);   // the folded corner
+                d = S(d, box(x, y, 8, 11.2f, 8, 1.6f, 0.8f));
+                return S(d, box(x, y, 8, 15, 6, 1.6f, 0.8f));
+            });
+            break;
+        case I_CHIP:      // a chip with its pins
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = fabsf(box(x, y, 6, 6, 12, 12, 2)) - R;
+                for (int k = 0; k < 3; k++) {
+                    float p = 8.5f + k * 3.5f;
+                    d = U(d, seg(x, y, p, 2.5f, p, 5) - R * 0.9f);
+                    d = U(d, seg(x, y, p, 19, p, 21.5f) - R * 0.9f);
+                    d = U(d, seg(x, y, 2.5f, p, 5, p) - R * 0.9f);
+                    d = U(d, seg(x, y, 19, p, 21.5f, p) - R * 0.9f);
+                }
+                return d;
+            });
+            break;
+        case I_MAP:       // a folded map: three panels, the middle one raised
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                static const float a[] = {3, 5.5f, 9, 3.5f, 9, 18.5f, 3, 20.5f};
+                static const float b[] = {9.8f, 3.5f, 14.2f, 5.5f, 14.2f, 20.5f, 9.8f, 18.5f};
+                static const float d2[] = {15, 5.5f, 21, 3.5f, 21, 18.5f, 15, 20.5f};
+                float d = poly(x, y, a, 4) - 0.3f;
+                d = U(d, poly(x, y, b, 4) - 0.3f);
+                return U(d, poly(x, y, d2, 4) - 0.3f);
+            });
+            break;
+        case I_NOTE:      // a note: a page with three lines
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = box(x, y, 4.5f, 3, 15, 18, 2.4f);
+                for (int k = 0; k < 3; k++) d = S(d, box(x, y, 7.5f, 7.5f + k * 4, k == 2 ? 6 : 9, 1.6f, 0.8f));
+                return d;
+            });
+            break;
+        case I_BOOK:      // an open book: two pages from the spine
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                static const float l[] = {2.5f, 5, 11, 7, 11, 20, 2.5f, 18};
+                static const float r[] = {13, 7, 21.5f, 5, 21.5f, 18, 13, 20};
+                return U(poly(x, y, l, 4) - 0.3f, poly(x, y, r, 4) - 0.3f);
+            });
+            break;
+        case I_CHAT:      // a speech bubble with its tail
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = box(x, y, 3, 4, 18, 12.5f, 4);
+                static const float t[] = {6.5f, 14, 12, 14, 6.5f, 20};
+                return U(d, poly(x, y, t, 3) - 0.2f);
+            });
+            break;
+        case I_PAD:       // a game pad: the body, a cross, two buttons
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = box(x, y, 2, 6.5f, 20, 11, 5.5f);
+                d = S(d, box(x, y, 5, 11.2f, 6, 1.6f, 0.6f));
+                d = S(d, box(x, y, 7.2f, 9, 1.6f, 6, 0.6f));
+                d = S(d, circle(x, y, 15.5f, 13.4f, 1.3f));
+                return S(d, circle(x, y, 18, 10.8f, 1.3f));
+            });
+            break;
+        case I_GRID:      // More Apps: nine rounded squares
+            render(g, id, cx, cy, s, c, [&](float x, float y) {
+                float d = 1e9f;
+                for (int j = 0; j < 3; j++)
+                    for (int k = 0; k < 3; k++) d = U(d, box(x, y, 3 + k * 6.6f, 3 + j * 6.6f, 4.8f, 4.8f, 1.5f));
+                return d;
+            });
+            break;
         case I_GEAR:
             render(g, id, cx, cy, s, c, [&](float x, float y) {
                 float d = circle(x, y, 12, 12, 7.4f);
@@ -413,7 +503,8 @@ inline void prewarm_tile(int icon, int size)
     draw_icon(none, icon, 0, 0, size * 0.54f, 0);
     sdf::prewarming() = false;
 }
-inline void draw_tile(Gfx &g, int id, int cx, int cy, int size, uint16_t accent, float bright = 1, float sat = 1)
+// a home-list row's tile (a tool or an SD app)
+inline void draw_tile(Gfx &g, int i, int cx, int cy, int size, uint16_t accent, float bright = 1, float sat = 1)
 {
-    draw_tile_icon(g, APPS[id].icon, cx, cy, size, accent, bright, sat);
+    draw_tile_icon(g, home_app(i).icon, cx, cy, size, accent, bright, sat);
 }

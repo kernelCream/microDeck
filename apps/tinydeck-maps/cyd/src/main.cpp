@@ -4,12 +4,16 @@
 // A frame is drawn whole into an 8-bit buffer (77 KB) by the shared renderer, then sent to the panel
 // in double-buffered DMA bands through the palette: the panel never shows a half-drawn map.
 //
-// Touch: drag to move (it glides on when let go), double-tap to zoom in there, hold to zoom out.
+// Touch, as on a phone: drag to move (it glides on when let go), pinch to zoom (two fingers, the CYD-S3),
+// double-tap to zoom in there, two-finger tap to zoom out, hold to drop a pin. Controls down the right
+// (cities, day / night, zoom, back to the pin) and search top left; the cities and search results come up
+// as lists to tap (the Cardputer sends them: ML_LIST; what a tap asks of it goes back as ML_DO).
 #include "tdk_return_cyd.h"
 #include "lgfx_cyd.h"
 #include "maplink.h"
 #include "maprender.h"
 #include "tilecache.h"
+#include "mapui.h"
 #include "esp_heap_caps.h"
 
 using namespace mrender;
@@ -44,6 +48,10 @@ static bool s_near_stale = true;
 static bool s_scale_shown;
 static bool s_debug;            // Ctrl+D on the Cardputer: frame time, memory, tiles
 static uint32_t s_render_us, s_push_us;
+static mapui::List s_list;      // what the Cardputer has open over the map (cities, search results)
+static int s_list_scroll;       // px the list's rows are moved up
+static int s_pressed = -1;      // the control under a finger
+static int s_list_pressed = -1; // the row under a finger
 
 static float th_approach(float v, float t, float rate, float dt) { return v + (t - v) * (1 - expf(-rate * dt)); }
 
@@ -160,6 +168,23 @@ static void on_frame(uint8_t type, const uint8_t *p, int len)
         case ML_ZOOM:
             if (len >= 1) zoom_by((int8_t)p[0] / 4.0f, W / 2, H / 2);
             break;
+        case ML_LIST: {
+            uint8_t kind_before = s_list.kind;
+            if (!mapui::list_unpack(s_list, p, len)) break;
+            if (s_list.kind != kind_before) s_list_scroll = 0;
+            // the picked row on show
+            int i = s_list.sel - s_list.first, ry = mapui::list_rows_y(s_list);
+            if (i >= 0 && i < s_list.n) {
+                int y = ry + i * mapui::ROW_H - s_list_scroll;
+                if (y < ry) s_list_scroll = i * mapui::ROW_H;
+                if (y + mapui::ROW_H > H) s_list_scroll = ry + (i + 1) * mapui::ROW_H - H + 4;
+            }
+            int ms = mapui::list_max_scroll(s_list, H);
+            if (s_list_scroll > ms) s_list_scroll = ms;
+            if (s_list_scroll < 0) s_list_scroll = 0;
+            s_dirty = true;
+            break;
+        }
     }
 }
 
@@ -175,7 +200,12 @@ static void poll_link()
         tdk_home_feed(c);
         const uint8_t *p;
         int len;
-        if (ml_feed(&ps, c, &type, &p, &len)) on_frame(type, p, len);
+        if (ml_feed(&ps, c, &type, &p, &len)) {
+#ifdef CYD_S3
+            s3link.heard();
+#endif
+            on_frame(type, p, len);
+        }
     }
     if (s_rx_total != s_acked) {   // room again: the Cardputer may send more
         uint8_t m[4];
@@ -222,40 +252,148 @@ static void send_view(uint32_t now, bool moving)
 }
 
 // ---------------------------------------------------------------- touch
+static void send_do(uint8_t what, const uint8_t *args = nullptr, int n = 0)
+{
+    uint8_t m[16] = {what};
+    if (n > 15) n = 15;
+    if (n) memcpy(m + 1, args, n);
+    send(ML_DO, m, 1 + n);
+}
+
+static void do_control(int b)
+{
+    switch (b) {
+        case mapui::B_SEARCH: send_do(DO_SEARCH); break;
+        case mapui::B_CITIES: send_do(DO_CITIES); break;
+        case mapui::B_NIGHT: send_do(DO_NIGHT); break;
+        case mapui::B_ZIN: zoom_by(1, W / 2, H / 2); break;
+        case mapui::B_ZOUT: zoom_by(-1, W / 2, H / 2); break;
+        case mapui::B_PIN: if (s_pin) { s_fly = true; s_fx = s_px, s_fy = s_py; s_asx = W / 2, s_asy = H / 2; } break;
+    }
+}
+
+// up to two fingers (the classic CYD's resistive panel gives one)
+static int fingers(int *x, int *y)
+{
+#ifdef CYD_S3
+    cyds3::Touch t = cyds3::read_touch(tft);
+    for (int i = 0; i < t.n; i++) x[i] = t.x[i], y[i] = t.y[i];
+    return t.n;
+#else
+    return touchXY(&x[0], &y[0]) ? 1 : 0;
+#endif
+}
+
 static void poll_touch(float dt)
 {
-    static bool down, moved, long_done;
-    static int sx, sy, lx, ly;
+    enum { ON_MAP, ON_CONTROL, ON_LIST };
+    static int prev, most, target, sx, sy, lx, ly, tap_x, tap_y, scroll0;
+    static bool moved, long_done, two_moved;
     static uint32_t t0, last_tap;
-    static int tap_x, tap_y;
-    static float fvx, fvy;
-    int x, y;
-    bool d = touchXY(&x, &y);
+    static float fvx, fvy, d0, z0, mx0, my0, mx, my;
+    static double wx, wy;
+    int x[2], y[2];
+    int n = fingers(x, y);
     uint32_t now = millis();
-    if (d && !down) { sx = lx = x; sy = ly = y; t0 = now; moved = long_done = false; fvx = fvy = 0; s_vx = s_vy = 0; s_fly = false; send(ML_TOUCH, nullptr, 0); }
-    if (d && down) {
-        if (abs(x - sx) > 6 || abs(y - sy) > 6) moved = true;
-        if (moved && s_pack.ok) {
+    if (n > 0 && prev == 0) {   // a finger down: on a list, a control, or the map
+        sx = lx = x[0], sy = ly = y[0], t0 = now, most = 1;
+        moved = long_done = two_moved = false;
+        fvx = fvy = 0;
+        target = ON_MAP;
+        send(ML_TOUCH, nullptr, 0);
+        int h = mapui::hit_list(s_list, sx, sy, W, s_list_scroll);
+        if (h != -1) {
+            target = ON_LIST;
+            s_list_pressed = h >= 0 ? h - s_list.first : -1;
+            scroll0 = s_list_scroll;
+        } else if (s_list.kind != LK_CITIES && s_pack.ok) {
+            int b = mapui::hit_control(sx, sy, W, s_pin);
+            if (b >= 0) target = ON_CONTROL, s_pressed = b;
+        }
+        if (target == ON_MAP) { s_vx = s_vy = 0; s_fly = false; }
+        s_dirty = true;
+    }
+    if (n > most) most = n;
+    if (n == 2 && target == ON_MAP && s_pack.ok) {   // a pinch: zoom round the point between the fingers, and move with it
+        mx = (x[0] + x[1]) * 0.5f, my = (y[0] + y[1]) * 0.5f;
+        float d = hypotf((float)(x[0] - x[1]), (float)(y[0] - y[1]));
+        if (d < 1) d = 1;
+        if (prev < 2) {
+            d0 = d, z0 = s_z, mx0 = mx, my0 = my;
             double ppu = ppu_of(s_z);
-            s_cx -= (x - lx) / ppu;
-            s_cy -= (y - ly) / ppu;
-            if (dt > 0) { fvx = fvx * 0.6f + 0.4f * (x - lx) / dt; fvy = fvy * 0.6f + 0.4f * (y - ly) / dt; }
+            wx = s_cx + (mx - W / 2) / ppu, wy = s_cy + (my - H / 2) / ppu;
+            s_vx = s_vy = 0, s_fly = false;
+        }
+        if (fabsf(d - d0) > 10 || fabsf(mx - mx0) > 10 || fabsf(my - my0) > 10) two_moved = true;
+        float z = z0 + log2f(d / d0);
+        z = z < s_zmin ? s_zmin : z > 18.5f ? 18.5f : z;
+        s_z = s_zt = z;
+        double ppu = ppu_of(s_z);
+        s_cx = wx - (mx - W / 2) / ppu, s_cy = wy - (my - H / 2) / ppu;
+        clamp_view();
+        s_dragging = true;
+        s_dirty = true;
+    }
+    if (n == 1 && prev == 2) { lx = x[0], ly = y[0], moved = true, fvx = fvy = 0; }   // one finger left: it carries on moving
+    else if (n == 1 && prev >= 1) {
+        if (abs(x[0] - sx) > 8 || abs(y[0] - sy) > 8) moved = true;
+        if (target == ON_MAP && moved && s_pack.ok) {
+            double ppu = ppu_of(s_z);
+            s_cx -= (x[0] - lx) / ppu;
+            s_cy -= (y[0] - ly) / ppu;
+            if (dt > 0) { fvx = fvx * 0.6f + 0.4f * (x[0] - lx) / dt; fvy = fvy * 0.6f + 0.4f * (y[0] - ly) / dt; }
             clamp_view();
             s_dragging = true;
             s_dirty = true;
+        } else if (target == ON_LIST && moved) {   // the list follows the finger
+            int ms = mapui::list_max_scroll(s_list, H);
+            s_list_scroll = scroll0 - (y[0] - sy);
+            s_list_scroll = s_list_scroll < 0 ? 0 : s_list_scroll > ms ? ms : s_list_scroll;
+            s_list_pressed = -1;
+            s_dirty = true;
+        } else if (target == ON_CONTROL) {   // slid off the control: it won't fire
+            int b = mapui::hit_control(x[0], y[0], W, s_pin);
+            int keep = b == s_pressed || (s_pressed >= 0 && b == s_pressed) ? s_pressed : -1;
+            if (keep != s_pressed && moved) { s_pressed = -1; s_dirty = true; }
         }
-        if (!moved && !long_done && now - t0 > 550) { zoom_by(-1, sx, sy); long_done = true; }
-        lx = x, ly = y;
+        if (target == ON_MAP && most == 1 && !moved && !long_done && now - t0 > 600 && s_pack.ok) {   // held: a pin here
+            double ppu = ppu_of(s_z);
+            s_px = s_cx + (sx - W / 2) / ppu, s_py = s_cy + (sy - H / 2) / ppu;
+            s_pin = true;
+            uint8_t a[10];
+            ml_put32(a, (uint32_t)s_px);
+            ml_put32(a + 4, (uint32_t)s_py);
+            ml_put16(a + 8, (uint16_t)(s_z * 256));
+            send_do(DO_PIN, a, 10);
+            long_done = true;
+            s_dirty = true;
+        }
+        lx = x[0], ly = y[0];
     }
-    if (!d && down) {
-        if (moved) { s_vx = -fvx, s_vy = -fvy; }   // glide on
-        else if (!long_done && now - t0 < 350) {
-            if (now - last_tap < 320 && abs(sx - tap_x) < 30 && abs(sy - tap_y) < 30) { zoom_by(1, sx, sy); last_tap = 0; }
-            else { last_tap = now; tap_x = sx, tap_y = sy; }
+    if (n == 0 && prev > 0) {   // let go
+        if (target == ON_MAP) {
+            if (most == 2) {
+                if (!two_moved && now - t0 < 350) zoom_by(-1, mx, my);   // a two-finger tap: out
+            } else if (moved) s_vx = -fvx, s_vy = -fvy;   // glide on
+            else if (!long_done && now - t0 < 350) {
+                if (now - last_tap < 320 && abs(sx - tap_x) < 30 && abs(sy - tap_y) < 30) { zoom_by(1, sx, sy); last_tap = 0; }   // a double tap: in
+                else last_tap = now, tap_x = sx, tap_y = sy;
+            }
+        } else if (target == ON_CONTROL) {
+            if (s_pressed >= 0) do_control(s_pressed);
+            s_pressed = -1;
+        } else if (target == ON_LIST) {
+            if (!moved) {
+                int h = mapui::hit_list(s_list, sx, sy, W, s_list_scroll);
+                if (h == -2) send_do(DO_BACK);
+                else if (h >= 0) { uint8_t i = (uint8_t)h; send_do(DO_PICK, &i, 1); s_list.sel = (uint8_t)h; }
+            }
+            s_list_pressed = -1;
         }
         s_dragging = false;
+        s_dirty = true;
     }
-    down = d;
+    prev = n;
 }
 
 // ---------------------------------------------------------------- moving
@@ -328,6 +466,7 @@ static void draw(bool moving, uint32_t now)
         f.px = s_fb, f.w = W, f.h = H;
         f.clip_all();
         f.clear(mstyle::C_LAND);
+        if (s_list.kind != LK_NONE) { mapui::draw_list(f, s_list, s_list_scroll, s_list_pressed); push_frame(); return; }
         const char *t = now - s_heard < 3000 ? "Pick a map on the Cardputer" : "Waiting for the Cardputer";
         mtext::Label &l = *new_label();
         if (l.make(t, (int)strlen(t), mtext::M)) mtext::put(f, l, W / 2, H / 2, 0, mstyle::R_HOOD);
@@ -347,6 +486,8 @@ static void draw(bool moving, uint32_t now)
     s_scale_shown = moving || now - s_moved_at < 2500;
     if (s_scale_shown) scale_bar(f, s_cy, s_z, s_pack.hdr.units, 10, H - 10);
     attribution(f);
+    if (s_list.kind != LK_CITIES) mapui::draw_controls(f, s_night, s_pin, s_pressed);
+    mapui::draw_list(f, s_list, s_list_scroll, s_list_pressed);
     if (s_debug) {
         char d[96];
         snprintf(d, sizeof d, "draw %u ms  send %u ms  z %.2f", (unsigned)(s_render_us / 1000), (unsigned)(s_push_us / 1000), s_z);
@@ -365,6 +506,9 @@ static void draw(bool moving, uint32_t now)
 void setup()
 {
     setCpuFrequencyMhz(240);
+#ifdef CYD_S3
+    s3link.begin(Serial, ML_BAUD, 12288);   // the UART connector, the way round that worked last time
+#else
     Serial.setRxBufferSize(12288);
     Serial.begin(ML_BAUD);
     pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
@@ -372,18 +516,24 @@ void setup()
     prefs.begin("groove", true);   // the touch calibration TinyDeck stored on this CYD
     calOk = prefs.getBytes("cal", cal, sizeof cal) == sizeof cal;
     prefs.end();
+#endif
     s_fb = (uint8_t *)heap_caps_malloc(W * H, MALLOC_CAP_8BIT);
     s_band[0] = (uint16_t *)heap_caps_malloc(W * BAND * 2, MALLOC_CAP_DMA);
     s_band[1] = (uint16_t *)heap_caps_malloc(W * BAND * 2, MALLOC_CAP_DMA);
+#ifdef CYD_S3
+    cyds3::begin(tft, 160);   // the maker's panel values, this panel's VCOM, the right way up
+#else
     tft.init();
     tft.setRotation(3);
     tft.setBrightness(160);
+#endif
     pickDisplaySpeed();
     set_palette();
     keep_corners_clear();
     // what's left holds tiles (with some kept back for the rest)
     size_t free_now = heap_caps_get_free_size(MALLOC_CAP_8BIT);
     s_cache.budget = free_now > 48 * 1024 ? free_now - 26 * 1024 : 22 * 1024;
+    if (s_cache.budget > 2u << 20) s_cache.budget = 2u << 20;   // the S3's PSRAM: plenty, but not all of it
     s_cache.pk = &s_pack;
     send(ML_HELLO, nullptr, 0);
     s_hello_at = millis();
@@ -401,6 +551,9 @@ void loop()
     poll_touch(dt);
     // nobody there (or the Cardputer restarted): say hello again
     if ((!s_pack.ok || now - s_heard > 2000) && now - s_hello_at > 700) { s_hello_at = now; send(ML_HELLO, nullptr, 0); }
+#ifdef CYD_S3
+    if (!s_heard) s3link.try_other(Serial, ML_BAUD);
+#endif
     bool moving = step(dt);
     if (moving) { s_moved_at = now; s_dirty = true; s_near_stale = true; }
     bool scale_gone = s_scale_shown && !moving && now - s_moved_at >= 2500;   // the scale goes once all is still

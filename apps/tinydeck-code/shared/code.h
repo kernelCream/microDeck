@@ -25,6 +25,22 @@
 #define CD_MINI_W 14
 #define CD_COLS 44              // characters on a line
 #define CD_MINI_H (CD_ROWS * CD_LH)
+// touch: the tab bar's buttons at its right end (run / stop, the command menu), the tabs to their left
+#define CD_BTN_W 34
+#define CD_BTN_RUN_X (CD_W - 2 * CD_BTN_W)
+#define CD_BTN_MENU_X (CD_W - CD_BTN_W)
+#define CD_TABS_W CD_BTN_RUN_X
+// a running program's stop key, over its canvas (top right)
+#define CD_STOP_X (CD_W - 40)
+#define CD_STOP_Y 4
+#define CD_STOP_W 36
+#define CD_STOP_H 26
+// the welcome page's buttons
+#define CD_WEL_X 20
+#define CD_WEL_Y 98
+#define CD_WEL_W 180
+#define CD_WEL_H 26
+#define CD_WEL_N 4
 
 // ---- colour styles of code (VS Code's Dark Modern / Dark+ theme)
 enum : uint8_t {

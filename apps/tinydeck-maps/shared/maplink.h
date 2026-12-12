@@ -22,6 +22,8 @@ enum : uint8_t {
     ML_TILE = 0x04,         // u32 pack id, u8 level, u16 tx, u16 ty, u16 size, u16 offset, bytes (size 0: empty)
     ML_SET = 0x05,          // u8 night, u8 backlight, u8 debug (the CYD shows timings and memory)
     ML_ZOOM = 0x06,         // i8 steps, quarter zooms (+ in, - out)
+    ML_LIST = 0x07,         // what the Cardputer has open over the map, for touch: u8 kind (LK_), u8 sel, u8 first,
+                            // u8 n, u8 flags (LF_), u8 len + header, then n x {u8 len + name, u8 len + detail}
     // CYD -> Cardputer
     ML_HELLO = 0x40,        // say everything again (the CYD started)
     ML_WANT = 0x41,         // u32 pack id, then up to 8 x {u8 level, u16 tx, u16 ty}, the most wanted first
@@ -29,11 +31,23 @@ enum : uint8_t {
     ML_TOUCH = 0x43,        // the screen was touched (wakes the Cardputer's screen)
     ML_ACK = 0x44,          // u32: every byte the CYD has read off the link so far (the tile sender keeps
                             // within ML_WINDOW of it, so a frame being drawn never overflows the CYD's buffer)
+    ML_DO = 0x45,           // u8 what (DO_), then its arguments: a touch on the CYD asks the Cardputer
 };
 #define ML_WINDOW 8192
 enum : uint8_t { MI_UP = 1, MI_DOWN = 2, MI_LEFT = 4, MI_RIGHT = 8, MI_FAST = 16 };
 enum : uint8_t { MG_PIN = 1, MG_UNPIN = 2, MG_FLY = 4, MG_KEEP_ZOOM = 8, MG_NOMOVE = 16 };   // NOMOVE: only the pin changes
 enum : uint8_t { MV_MOVING = 1, MV_LOADING = 2, MV_PIN = 4 };
+enum : uint8_t { LK_NONE, LK_CITIES, LK_SEARCH };   // ML_LIST kinds
+enum : uint8_t { LF_BACK = 1, LF_BUSY = 2 };       // ML_LIST flags: there is a map to go back to; a search is running
+enum : uint8_t {
+    DO_NIGHT = 1,           // day / night
+    DO_SEARCH,              // open the search (typing is on the Cardputer)
+    DO_CITIES,              // the cities on the card
+    DO_PICK,                // u8 index: in the list open (a city, a search result)
+    DO_BACK,                // close the list (back to the map, back where it was)
+    DO_PIN,                 // u32 x, u32 y, u16 zoom x 256: a pin dropped here (a long press)
+    DO_UNPIN,               // the pin goes
+};
 
 static inline uint16_t ml_crc16(const uint8_t *p, int n, uint16_t c)
 {

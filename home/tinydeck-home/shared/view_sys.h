@@ -390,6 +390,7 @@ inline void cyd_sys_chip(Gfx &g, const SysBoard &b)
         put("MAC", "%02x%02x.%02x%02x.%02x%02x", s.mac[0], s.mac[1], s.mac[2], s.mac[3], s.mac[4], s.mac[5]);
         put("display SPI", "%u MHz", (unsigned)(s.display_hz / 1000000));
         put("drawing", "%d fps, %.1f ms", d.fps, d.frame_us / 1000.0f);
+        put("link speed", "%.1f Mbaud", d.link_baud / 1e6f);
         put("link in/out", "%.1f/%.1f KB/s", d.link_rx / 1024.0f, d.link_tx / 1024.0f);
         put("last reset", "%s", reset_name(s.reset_reason));
     }
@@ -487,7 +488,7 @@ inline void cp_draw_sys(Gfx &g, const Status &st, const SysBoard &b, int tab, in
             if (b.have_dyn[CHIP_CP]) {
                 snprintf(t, sizeof t, "battery %d%%  %.2f V%s", d.batt_pct, d.batt_mv / 1000.0f, d.charging ? "  USB" : "");
                 g.text(10, y + 12, t, th::f_small(), th::TEXT, lgfx::middle_left);
-                snprintf(t, sizeof t, "link %.1f KB/s", (d.link_rx + d.link_tx) / 1024.0f);
+                snprintf(t, sizeof t, "link %.0fM  %.1f KB/s", d.link_baud / 1e6f, (d.link_rx + d.link_tx) / 1024.0f);
                 g.text(230, y + 12, t, th::f_small(), st.link_ok ? th::GOOD : th::BAD, lgfx::middle_right);
             }
             break;
@@ -621,6 +622,7 @@ inline void cp_draw_sys(Gfx &g, const Status &st, const SysBoard &b, int tab, in
             add("its size", "%s", s.app_size ? a : "?");
             add("display", "%dx%d, SPI %u MHz", s.display_w, s.display_h, (unsigned)(s.display_hz / 1000000));
             add("drawing", "%d fps, %.1f ms a frame (no GPU)", d.fps, d.frame_us / 1000.0f);
+            add("link speed", "%.1f Mbaud (it can carry about %u KB/s)", d.link_baud / 1e6f, (unsigned)(d.link_baud / 10 / 1024));
             add("link", "in %.1f  out %.1f KB/s, %d frames/s", d.link_rx / 1024.0f, d.link_tx / 1024.0f, d.link_frames);
             add("link errors", "%d", d.link_errors);
             add("last reset", "%s", reset_name(s.reset_reason));

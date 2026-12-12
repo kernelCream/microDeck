@@ -95,7 +95,17 @@ void host_task(void *) { nimble_port_run(); nimble_port_freertos_deinit(); }
 void ble_start()
 {
     if (s_ble_on) return;
-    if (nimble_port_init() != ESP_OK) { toast(2, "Bluetooth failed to start"); return; }
+    size_t fr = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    esp_err_t e = nimble_port_init();
+    ESP_LOGI("ble", "start: %s (internal RAM before: %u free, largest block %u; after: %u free)", esp_err_to_name(e), (unsigned)fr, (unsigned)big,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    if (e != ESP_OK) {
+        char b[64];
+        if (e == ESP_ERR_NO_MEM) snprintf(b, sizeof b, "Bluetooth: not enough memory (%u KB free)", (unsigned)(fr / 1024));
+        else snprintf(b, sizeof b, "Bluetooth failed to start (%s)", esp_err_to_name(e));
+        toast(2, b);
+        return;
+    }
     ble_hs_cfg.sync_cb = on_sync;
     s_start_ms = (uint32_t)(esp_timer_get_time() / 1000);
     nimble_port_freertos_init(host_task);

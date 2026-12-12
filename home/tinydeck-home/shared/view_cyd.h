@@ -465,7 +465,7 @@ inline void cyd_draw_toast(Gfx &g, const CydData &d)
 // the restart into another firmware
 inline void cyd_draw_launch(Gfx &g, int app, float t)
 {
-    const AppInfo &a = APPS[app < A_COUNT ? app : 0];
+    const HomeApp &a = home_app(app);
     float k = th::ease_out(t / 0.7f);
     cyd_background(g, a.accent, t, 160, 104);
     draw_tile(g, app, 160, 104, (int)(92 + 40 * k), a.accent, 1);

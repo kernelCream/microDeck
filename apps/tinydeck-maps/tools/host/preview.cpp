@@ -3,6 +3,7 @@
 // whole frame (a difference would show as seams on the chip).
 //   ./build.sh && ./build/preview <pack dir> <map|search|cities|empty|nosd|night>
 #include "cpui.h"
+#include "mapui.h"
 #include "tilecache.h"
 #include "../../cardputer/main/pack.h"
 #include <stdio.h>
@@ -26,7 +27,7 @@ int main(int argc, char **argv)
     if (!src.rd.open(argv[1])) { fprintf(stderr, "can't open %s\n", argv[1]); return 1; }
     src.cache.budget = 4 << 20;
     const Pack &pk = src.rd.pk;
-    bool night = scene == "night";
+    bool night = scene == "night" || scene == "touchnight";
     // the CYD
     View v;
     merc(33.7845, -84.3730, &v.cx, &v.cy);   // Piedmont Park
@@ -41,6 +42,26 @@ int main(int argc, char **argv)
     bool pin = scene == "search";
     if (pin) mrender::pin(cyd.fr, 160, 120);
     attribution(cyd.fr);
+    // the touch controls and lists (the CYD-S3)
+    if (scene == "touch" || scene == "touchnight" || scene == "tcities" || scene == "tsearch") {
+        mrender::pin(cyd.fr, 200, 150);
+        mapui::draw_controls(cyd.fr, night, true, scene == "touch" ? mapui::B_ZIN : -1);
+        mapui::List l;
+        if (scene == "tcities") {
+            l.kind = LK_CITIES, l.n = 3, l.sel = 0, l.flags = LF_BACK;
+            const char *n[3] = {"Atlanta", "Savannah", "Toronto"}, *d[3] = {"Georgia, 9 MB", "Georgia, 2 MB", "Ontario, 15 MB"};
+            for (int i = 0; i < 3; i++) snprintf(l.name[i], 44, "%s", n[i]), snprintf(l.detail[i], 40, "%s", d[i]);
+        }
+        if (scene == "tsearch") {
+            msearch::Search se2;
+            static msearch::Result r2[12];
+            int nr = se2.run(argv[1], "piedmont", v.cx, v.cy, r2, 12);
+            l.kind = LK_SEARCH, l.sel = 0, l.n = (uint8_t)(nr > 8 ? 8 : nr);
+            snprintf(l.header, sizeof l.header, "piedmont");
+            for (int i = 0; i < l.n; i++) snprintf(l.name[i], 44, "%s", r2[i].name), snprintf(l.detail[i], 40, "%s", r2[i].detail);
+        }
+        mapui::draw_list(cyd.fr, l, 0, -1);
+    }
     // the Cardputer's overview
     static Renderer mini;
     mini.night = true;

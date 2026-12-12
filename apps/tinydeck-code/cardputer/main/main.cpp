@@ -64,6 +64,7 @@ static QueueHandle_t s_touch;
 static volatile bool s_resync = true;
 static volatile uint32_t s_cyd_heard;
 static volatile int s_cyd_fps;
+static bool s_canvas;              // the CYD shows a program's canvas
 static void rx_task(void *)
 {
     static cd_parser_t ps;
@@ -84,7 +85,10 @@ static void rx_task(void *)
             if (type == CD_HELLO) s_resync = true;
             else if (type == CD_TOUCH && len >= 5) {
                 Touch t = {p[0], (int16_t)(p[1] | p[2] << 8), (int16_t)(p[3] | p[4] << 8)};
-                luart::touch(t.x, t.y, t.state != 0);
+                // the stop key over a running program's canvas: ours, not the program's
+                static bool on_stop;
+                if (t.state == 1) on_stop = s_canvas && t.x >= CD_STOP_X && t.x < CD_STOP_X + CD_STOP_W && t.y >= CD_STOP_Y - 4 && t.y < CD_STOP_Y + CD_STOP_H + 4;
+                if (!on_stop) luart::touch(t.x, t.y, t.state != 0);
                 xQueueSend(s_touch, &t, 0);
             } else if (type == CD_FPS && len >= 1) s_cyd_fps = p[0];
         }
@@ -120,7 +124,6 @@ static const char *const VIEW_NAME[V_COUNT] = {"EXPLORER", "SEARCH", "OUTLINE", 
 static bool s_dirty_ui = true;     // this screen needs drawing
 static std::string s_clip;
 static bool s_clip_line;
-static bool s_canvas;              // the CYD shows a program's canvas
 static bool s_lcd_prog;            // this screen belongs to the program
 static SemaphoreHandle_t s_screen;  // this screen: the interface or a program, never both
 static uint32_t s_edit_at;         // the last change (for checking and auto-saving)
@@ -789,6 +792,9 @@ static void c_restore()
 }
 static void c_clear_term() { s_term.clear(); s_dirty_ui = true; }
 static void c_select_all() { if (cur()) cur()->select_all(); }
+static void c_copy() { Buffer *b = cur(); if (!b) return; bool whole; s_clip = b->cut_or_copy(false, &whole); s_clip_line = whole; notify("Copied", 0, {}, 900); }
+static void c_cut() { Buffer *b = cur(); if (!b) return; bool whole; s_clip = b->cut_or_copy(true, &whole); s_clip_line = whole; }
+static void c_paste() { Buffer *b = cur(); if (b && !s_clip.empty()) b->paste(s_clip, s_clip_line); }
 
 const Cmd CMDS[] = {
     {"Run: Start", "Ctrl+R", c_run},
@@ -812,6 +818,9 @@ const Cmd CMDS[] = {
     {"Undo", "Ctrl+Z", c_undo},
     {"Redo", "Ctrl+Y  Alt+Z", c_redo},
     {"Select All", "Ctrl+A", c_select_all},
+    {"Edit: Copy", "Ctrl+C", c_copy},
+    {"Edit: Cut", "Ctrl+X", c_cut},
+    {"Edit: Paste", "Ctrl+V", c_paste},
     {"View: Show Explorer", "Alt+E  Ctrl+1", c_explorer},
     {"View: Show Search", "Alt+F  Ctrl+2", c_search},
     {"View: Show Outline", "Ctrl+3", c_outline},
@@ -1224,66 +1233,212 @@ static void handle_key(const Event &e)
 }
 
 // ---- touches on the CYD
-static void handle_touch(const Touch &t)
+// What's on the CYD is laid out the same on both sides (code.h, view.h's ovl_geom), so a touch is read
+// against what was drawn: the tab bar's buttons and tabs, the pop-ups' rows and keys, the welcome page's
+// buttons, the code. In the code: tap = the cursor (twice: a word), drag = scroll (up/down, or sideways
+// for long lines), press and hold = select from there (drag to extend), then an edit menu.
+static void build_overlay(std::vector<uint8_t> &v);
+static void context_menu()   // after a selection by touch: the things to do with it
 {
-    static int16_t x0, y0, ly;
-    static bool scrolling, on_mini;
+    quick_open(Q_PICK, ">");
+    Q.items.clear();
+    static const char *const N[] = {"Edit: Copy", "Edit: Cut", "Edit: Paste", "Select All", "Toggle Line Comment", "Undo"};
+    for (const char *n : N)
+        for (int i = 0; i < NCMDS; i++)
+            if (!strcmp(CMDS[i].name, n)) Q.items.push_back({IK_COMMAND, 0, CMDS[i].name, CMDS[i].keys, "", i, 0, 0});
+}
+static Pos pos_at(Buffer *b, int x, int y)
+{
+    int row = (y - CD_CODE_Y) / CD_LH, col = (x - CD_TEXT_X + CD_CW / 2) / CD_CW;
+    if (row < 0) row = 0;
+    if (col < 0) col = 0;
+    Pos p(b->top + row, b->hs + col);
+    b->clamp(p);
+    return p;
+}
+static void list_step(int d)   // a drag in a pop-up's list: the choice (and the rows shown) move with it
+{
+    if (Q.p != Q_NONE && !Q.items.empty()) Q.sel = std::max(0, std::min((int)Q.items.size() - 1, Q.sel + d));
+    else if (CP.on && !CP.items.empty()) CP.sel = std::max(0, std::min((int)CP.items.size() - 1, CP.sel + d));
+}
+static bool in(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; }
+
+// a tap at x, y (the finger came down and up there)
+static void tap_at(int x, int y, const CdOvl &ov, const OvlGeom &g)
+{
     static uint32_t last_tap;
     static int16_t ltx, lty;
     Buffer *b = cur();
-    if (s_canvas) return;   // the program reads them
-    if (t.state == 1) {
-        x0 = t.x; y0 = t.y; ly = t.y;
-        scrolling = false;
-        on_mini = t.x >= CD_MINI_X && t.y >= CD_CODE_Y;
-        if (!on_mini) return;
-    }
-    if (!b) return;
-    if (on_mini && (t.state == 1 || t.state == 2)) {   // the minimap: jump there
-        int total = b->lines();
-        float per = total <= CD_MINI_H / 2 ? 2.0f : (float)CD_MINI_H / total;
-        int line = (int)((t.y - CD_CODE_Y) / per);
-        b->top = std::max(0, std::min(total - 1, line - CD_ROWS / 2));
+    bool inbox = in(x, y, g.x, g.y, g.w, g.h);
+    if (CF.on) {   // a question: its buttons; outside it, no
+        std::vector<const char *> labels;
+        for (auto &s2 : CF.btn) labels.push_back(s2.c_str());
+        for (int k = 0; k < (int)labels.size(); k++) {
+            int bx, bw;
+            confirm_btn(g, labels.data(), (int)labels.size(), k, &bx, &bw);
+            if (in(x, y, bx - 3, g.y + g.h - CONFIRM_BTN_H - 11, bw + 6, CONFIRM_BTN_H + 6)) { Confirm c = CF; CF.on = false; if (c.fn) c.fn(k, c.arg); return; }
+        }
+        if (!inbox) CF.on = false;
         return;
     }
-    if (t.state == 2) {
-        if (!scrolling && abs(t.y - y0) > 8) scrolling = true;
-        if (scrolling) {
-            int d = (ly - t.y) / CD_LH;
-            if (d) { b->top = std::max(0, std::min(b->lines() - 1, b->top + d)); ly = (int16_t)(ly - d * CD_LH); }
+    if (Q.p != Q_NONE) {   // the palette, quick open, a name to type: a row chooses; outside, it closes
+        if (!inbox) { quick_close(); return; }
+        if (g.n && in(x, y, g.row_x, g.list_y, g.row_w, g.n * g.rowh)) {
+            Q.sel = Q.first + (y - g.list_y) / g.rowh;
+            quick_accept();
         }
         return;
     }
-    if (t.state != 0 || scrolling) return;
-    // a tap
-    if (Q.p != Q_NONE || CF.on) { quick_close(); CF.on = false; return; }
-    if (y0 < CD_TABS_H) {
+    if (FD.on && ov.kind == OV_FIND && inbox) {   // find: previous, next, close; Aa; the fields
+        for (int k = 0; k < 3; k++)
+            if (in(x, y, find_key_x(g, k), g.y, FIND_KEY, FIND_KEY + 6)) {
+                if (k == 2) FD.on = false;
+                else find_next(k == 1);
+                return;
+            }
+        if (in(x, y, g.x + 8 + 128 - 26, g.y, 26, 26)) { FD.mc = !FD.mc; find_count(); return; }
+        if (FD.rep) FD.field = y >= g.y + 26 ? 1 : 0;
+        return;
+    }
+    if (CP.on && ov.kind == OV_COMPLETE) {   // a suggestion: take it; elsewhere, it goes
+        if (in(x, y, g.row_x, g.list_y, g.row_w, g.n * g.rowh)) { CP.sel = CP.first + (y - g.list_y) / g.rowh; comp_accept(); return; }
+        CP.on = false;
+    }
+    if (ov.kind == OV_MESSAGE && inbox) { s_note.until = 0; s_dirty_ui = true; return; }
+    // the tab bar: run / stop, the command menu, the tabs
+    if (y < CD_TABS_H + 4) {
+        if (x >= CD_BTN_MENU_X) { c_palette(); return; }
+        if (x >= CD_BTN_RUN_X) { if (luart::busy()) c_stop(); else c_run(); return; }
+        if (y >= CD_TABS_H) return;
         char names[8][24];
         int n = std::min((int)T.size(), 8);
         for (int i = 0; i < n; i++) { strncpy(names[i], T[i]->name.c_str(), 23); names[i][23] = 0; }
         int xs[9];
         tab_layout(names, n, A, xs);
-        int shift = (A >= 0 && xs[A + 1] > CD_W) ? xs[A + 1] - CD_W : 0;
+        int shift = (A >= 0 && xs[A + 1] > CD_TABS_W) ? xs[A + 1] - CD_TABS_W : 0;
         for (int i = 0; i < n; i++)
-            if (x0 + shift >= xs[i] && x0 + shift < xs[i + 1]) {
-                if (i == A && x0 + shift > xs[i + 1] - 20) close_tab(i);
+            if (x + shift >= xs[i] && x + shift < xs[i + 1]) {
+                if (i == A && x + shift > xs[i + 1] - 22) close_tab(i);
                 else activate(i);
             }
         return;
     }
-    if (y0 >= CD_CODE_Y && x0 < CD_MINI_X) {
-        int row = (y0 - CD_CODE_Y) / CD_LH, col = (x0 - CD_TEXT_X + CD_CW / 2) / CD_CW;
-        if (col < 0) col = 0;
-        Pos p(b->top + row, b->hs + col);
-        b->clamp(p);
-        bool dbl = ms() - last_tap < 400 && abs(ltx - x0) < 12 && abs(lty - y0) < 12;
+    // the welcome page: its buttons
+    if (!b) {
+        for (int i = 0; i < CD_WEL_N; i++)
+            if (in(x, y, CD_WEL_X, CD_WEL_Y + i * (CD_WEL_H + 4) - 2, CD_WEL_W, CD_WEL_H + 4)) {
+                if (i == 0) c_new_file();
+                else if (i == 1) c_quick();
+                else if (i == 2) c_explorer();
+                else c_palette();
+                return;
+            }
+        return;
+    }
+    // the code: the cursor there (a second tap: the word)
+    if (y >= CD_CODE_Y && x < CD_MINI_X) {
+        Pos p = pos_at(b, x, y);
+        bool dbl = ms() - last_tap < 400 && abs(ltx - x) < 14 && abs(lty - y) < 14;
         b->move_to(p, false);
         if (dbl) b->select_word_or_next();
-        last_tap = ms(); ltx = x0; lty = y0;
+        last_tap = ms(); ltx = (int16_t)x; lty = (int16_t)y;
         s_focus = F_EDITOR;
         CP.on = false;
         s_dirty_ui = true;
     }
+}
+
+static void handle_touch(const Touch &t)
+{
+    enum Gesture { G_NONE, G_TAP, G_VSCROLL, G_HSCROLL, G_SELECT, G_MINI, G_LIST };
+    static Gesture g = G_NONE;
+    static int16_t x0, y0, lx, ly;
+    static uint32_t t0;
+    static int acc;
+    static CdOvl ov;       // the pop-up as it was when the finger came down
+    static OvlGeom og;
+    Buffer *b = cur();
+    if (t.state == 1) {
+        x0 = lx = t.x; y0 = ly = t.y; t0 = ms(); acc = 0;
+        g = G_TAP;
+        if (s_canvas) return;
+        std::vector<uint8_t> v;
+        build_overlay(v);
+        memcpy(&ov, v.data(), sizeof ov);
+        og = ovl_geom(ov);
+        bool list = (ov.kind == OV_PALETTE || ov.kind == OV_QUICKOPEN || ov.kind == OV_COMPLETE) && og.n &&
+                    in(t.x, t.y, og.row_x, og.list_y, og.row_w, og.n * og.rowh);
+        if (list) g = G_LIST;
+        else if (b && ov.kind == OV_NONE && t.x >= CD_MINI_X && t.y >= CD_CODE_Y) g = G_MINI;
+    }
+    if (s_canvas) {   // a program has the screen; only its stop key (rx_task kept it from the program) is ours
+        if (t.state == 0 && x0 >= CD_STOP_X && y0 < CD_STOP_Y + CD_STOP_H + 4) {
+            if (luart::busy()) c_stop();
+            else s_canvas = false;   // it had finished: back to the editor
+            s_dirty_ui = true;
+        }
+        return;
+    }
+    if (g == G_MINI && b && t.state != 0) {   // the minimap: jump there
+        int total = b->lines();
+        float per = total <= CD_MINI_H / 2 ? 2.0f : (float)CD_MINI_H / total;
+        b->top = std::max(0, std::min(total - 1, (int)((t.y - CD_CODE_Y) / per) - CD_ROWS / 2));
+        s_dirty_ui = true;
+        return;
+    }
+    if (t.state == 2) {
+        int dx = t.x - x0, dy = t.y - y0;
+        bool code = b && y0 >= CD_CODE_Y && x0 < CD_MINI_X && ov.kind != OV_CONFIRM && Q.p == Q_NONE;
+        switch (g) {
+            case G_LIST:
+                acc += ly - t.y;
+                while (acc >= og.rowh) { acc -= og.rowh; list_step(1); }
+                while (acc <= -og.rowh) { acc += og.rowh; list_step(-1); }
+                break;
+            case G_TAP:
+                if (abs(dx) > 8 || abs(dy) > 8) { if (code) g = abs(dy) >= abs(dx) ? G_VSCROLL : G_HSCROLL; else g = G_NONE; }
+                else if (code && ms() - t0 > 450) {   // held: select from here (a word to start with)
+                    g = G_SELECT;
+                    b->move_to(pos_at(b, x0, y0), false);
+                    b->select_word_or_next();
+                    CP.on = false;
+                    s_focus = F_EDITOR;
+                    s_dirty_ui = true;
+                }
+                break;
+            case G_VSCROLL: {
+                int d = (ly - t.y) / CD_LH;
+                if (d) { b->top = std::max(0, std::min(b->lines() - 1, b->top + d)); s_dirty_ui = true; }
+                ly = (int16_t)(ly - d * CD_LH);
+                return;
+            }
+            case G_HSCROLL: {
+                int d = (lx - t.x) / CD_CW;
+                if (d) { b->hs = std::max(0, std::min(200, b->hs + d)); s_dirty_ui = true; }
+                lx = (int16_t)(lx - d * CD_CW);
+                return;
+            }
+            case G_SELECT: {
+                if (t.y < CD_CODE_Y + 8 && b->top > 0) b->top--;                    // at the edges: scroll on
+                else if (t.y > CD_H - 8 && b->top < b->lines() - 1) b->top++;
+                b->move_to(pos_at(b, t.x, t.y), true);
+                s_dirty_ui = true;
+                break;
+            }
+            default: break;
+        }
+        lx = t.x, ly = t.y;
+        return;
+    }
+    if (t.state != 0) return;
+    Gesture was = g;
+    g = G_NONE;
+    if (was == G_SELECT) { context_menu(); return; }
+    if (was == G_LIST) {
+        if (abs(t.y - y0) < 10) tap_at(x0, y0, ov, og);   // it didn't move: a tap on the row
+        return;
+    }
+    if (was == G_TAP) tap_at(x0, y0, ov, og);
 }
 
 // ================================================================ the CYD's picture

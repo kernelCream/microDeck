@@ -50,6 +50,8 @@ void menu(const MenuView &m);
 void text(const char *lines, int first = 0);
 void radio(uint8_t mode, uint8_t lo = 0, uint8_t hi = 0);
 bool cyd_alive();
+uint32_t baud();       // the link's speed now (5 Mbaud with a CYD-S3 when it holds)
+uint8_t cyd_kind();   // CYDK_* (link.h): which CYD is attached, so its own builds of the CYD halves are sent
 bool take_req();       // the CYD asked for everything (it restarted)
 bool take_launch_ok(int *app);
 void stats(uint32_t *rx_bytes, uint32_t *tx_bytes, uint32_t *rx_frames, uint32_t *errors);   // since the start
@@ -65,13 +67,6 @@ extern uint32_t g_ui_frames, g_ui_busy_us;
 namespace sysx {
 void reset();          // the System tool opened: everything soon
 void tick(float dt);   // while it is open
-}
-
-// ---- switching firmware
-namespace launch {
-void app(int id, bool cyd = true);   // restart into this firmware (the CYD too, if cyd); returns only if it failed
-bool installed(int id);
-const char *cyd_file(int id);        // its CYD half on the card (/sd/tinydeck/cyd/<name>.bin), or nullptr
 }
 
 // ---- sound: key clicks and little cues (core 1)
@@ -99,10 +94,18 @@ void apply_prefs();
 
 // pages, created by the home screen
 Page *make_home();
+void home_send_list();   // the home screen's list to the CYD (it asked, or the card's apps changed)
 Page *make_settings();
 Page *make_sdapps();
 namespace sdapps {
 void start();
+void rescan();                  // the card's apps, read again
+int count();
+int generation();               // goes up each time the card is read again
+const char *dir_of(int i);      // app i's folder on the card
+void describe(int i, HomeApp *h);   // the home screen's row for app i
+Page *open(int i);              // copies it into its slots (if it isn't there already) and starts it
+bool changed();                 // apps came from the PC since the last look
 void from_cyd(const lnk::In &m);
 // A CYD half into the CYD's "sd" slot over the link (blocking; pct 0..100 as it goes). The CYD answers
 // at once when it already holds that image.
@@ -114,4 +117,4 @@ Page *make_ir();
 Page *make_ssh();
 Page *make_level();
 Page *make_sysmon();
-Page *make_launching(int app);
+Page *make_files();

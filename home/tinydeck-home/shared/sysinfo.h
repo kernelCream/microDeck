@@ -57,7 +57,7 @@ struct SysDyn {
     int16_t accel[3];         // the accelerometer, mg (Cardputer), 0x7FFF: none
     uint32_t sd_total_mb, sd_free_mb;   // the SD card (Cardputer), 0: none
     uint8_t sd_type, pad[3];  // 0 none 1 SD 2 SDHC/SDXC
-    uint32_t flash_reads;     // (reserved)
+    uint32_t link_baud;       // the link's line speed now (2 or 5 Mbaud; was a reserved word: same size)
 };
 struct SysTask {
     char name[12];

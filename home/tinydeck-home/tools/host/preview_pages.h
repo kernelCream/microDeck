@@ -4,7 +4,9 @@
 #include "view_cyd.h"
 #include "view_sys.h"
 #include "view_saver.h"
+#include "view_files.h"
 #include <stdlib.h>
+#include <string>
 #include <time.h>
 
 inline Status demo_status()
@@ -89,6 +91,95 @@ inline bool draw_pages(const char *page, int sel, Gfx &gc, Gfx &gy, Status &st)
         int tab = page[3] - '0';
         cp_draw_sys(gc, st, demo_sys(), tab, sel, 0, th::ACCENTS[0]);
         cyd_draw_sys(gy, st, demo_sys(), tab, th::ACCENTS[0]);
+        return true;
+    }
+    if (!strncmp(page, "files", 5) || !strcmp(page, "fview") || !strcmp(page, "fhex")) {
+        uint16_t acc = APPS[A_FILES].accent;
+        MenuView m = {};
+        float hl = (float)sel;
+        if (!strcmp(page, "filesroot")) {
+            snprintf(m.title, sizeof m.title, "Files");
+            const char *L[] = {"SD card", "SnakeByte files", "dark116 files", "Flash"};
+            const char *V[] = {"28.4 GB free", "412 KB free", "empty", "8 MB"};
+            int K[] = {FK_SD, FK_SNAKE, FK_TERM, FK_FLASH};
+            m.n = 4;
+            for (int i = 0; i < 4; i++) { snprintf(m.items[i].label, 28, "%s", L[i]); snprintf(m.items[i].value, 24, "%s", V[i]); m.items[i].flags = fk_flags(K[i], i == 2 ? MI_DISABLED : 0); }
+            m.sel = (uint8_t)sel;
+            cp_draw_files(gc, st, m, hl, acc, {0, 4}, nullptr);
+            cyd_draw_files(gy, st, m, hl, acc, "the SD card and this deck's flash", {0, 4});
+            return true;
+        }
+        if (!strcmp(page, "files")) {
+            snprintf(m.title, sizeof m.title, "knowledge");
+            const char *L[] = {"cards", "learn", "reference", ".trash", "srs.txt", "state.txt", "A very long file name that goes on and on.md", "photo.jpg"};
+            const char *V[] = {"", "", "", "", "1.2 KB", "804 B", "12 KB", "2.4 MB"};
+            int K[] = {FK_DIR, FK_DIR, FK_DIR, FK_DIR, FK_TEXT, FK_TEXT, FK_TEXT, FK_IMAGE};
+            m.n = 8;
+            for (int i = 0; i < 8; i++) { snprintf(m.items[i].label, 28, "%s", L[i]); snprintf(m.items[i].value, 24, "%s", V[i]); m.items[i].flags = fk_flags(K[i]); }
+            m.sel = (uint8_t)sel;
+            m.top = (uint8_t)(sel > 5 ? sel - 5 : 0);
+            cp_draw_files(gc, st, m, hl, acc, {0, 40}, nullptr);
+            cyd_draw_files(gy, st, m, hl, acc, "SD card / knowledge", {0, 40});
+            return true;
+        }
+        if (!strcmp(page, "filesempty")) {
+            snprintf(m.title, sizeof m.title, "chats");
+            cp_draw_files(gc, st, m, 0, acc, {0, 0}, "This folder is empty");
+            cyd_draw_files(gy, st, m, 0, acc, "SD card / microai / chats", {0, 0});
+            return true;
+        }
+        bool hex = !strcmp(page, "fhex");
+        static const char *T[] = {"# Shell commands", "", "The everyday commands of a Linux (or macOS)", "terminal. `man command` explains any of them in", "full.", "",
+                                  "## Moving around", "", "| Command | Does |", "|---|---|", "| `pwd` | where am I |", "| `ls -la` | list everything here |", "| `cd dir` | go into a folder |"};
+        static const char *X[] = {"0000 89 50 4E 47 0D 0A 1A 0A .PNG....", "0008 00 00 00 0D 49 48 44 52 ....IHDR", "000010  00 00 01 40 00 00 00 F0  ...@....",
+                                  "000018  08 06 00 00 00 A8 4C 2B  ......L+", "000020  1F 00 00 00 04 73 42 49  .....sBI", "000028  54 08 08 08 08 7C 08 64  T....|.d",
+                                  "000030  88 00 00 20 00 49 44 41  ... .IDA", "000038  54 78 9C EC BD 79 98 1C  Tx...y..", "000040  55 99 FF FF 9E AA EE EA  U.......",
+                                  "000048  E9 E9 9E 99 EC 13 B2 10  ........", "000050  12 12 C2 22 A0 40 00 01  ...\".@..", "000058  85 45 64 11 41 14 44 41  .Ed.A.DA"};
+        const char *const *L = hex ? X : T;
+        int n = hex ? 12 : 13, lens[16];
+        for (int i = 0; i < n; i++) lens[i] = (int)strlen(L[i]);
+        cp_draw_fview(gc, st, hex ? "logo.png" : "1 Shell commands.md", "", L, lens, n, hex, 12, acc);
+        std::string t = std::string("#") + (hex ? "logo.png" : "1 Shell commands.md") + "\n#" + (hex ? "18.2 KB, bytes 0 to 96" : "3.1 KB, text, line 1 of 96") + "\n";
+        for (int i = 0; i < n; i++) t += std::string(L[i]) + "\n";
+        cyd_draw_fview(gy, st, t.c_str(), acc, hex, 12);
+        return true;
+    }
+    // the home lists as the Cardputer makes them: the first page (Maps, Notes, Etsy, More Apps, the tools), and More Apps
+    bool more = !strcmp(page, "more");
+    {
+        HomeList &l = home_list();
+        l.n = 0;
+        auto add = [&](const char *name, const char *tag, uint8_t cat) {
+            HomeApp &h = l.a[l.n++];
+            memset(&h, 0, sizeof h);
+            snprintf(h.name, sizeof h.name, "%s", name);
+            snprintf(h.tagline, sizeof h.tagline, "%s", tag);
+            const KnownApp *k = known_app(name);
+            h.icon = k ? k->icon : I_SD, h.accent = k ? k->accent : th::c565(10, 132, 255), h.cat = cat, h.tool = HOME_SD;
+        };
+        if (!more) {
+            add("Maps", "Offline city maps", CAT_APPS);
+            add("Notes", "Notes and checklists", CAT_APPS);
+            add("Etsy", "Orders, payouts, Instagram", CAT_APPS);
+            HomeApp &h = l.a[l.n++];
+            memset(&h, 0, sizeof h);
+            snprintf(h.name, sizeof h.name, "More Apps");
+            snprintf(h.tagline, sizeof h.tagline, "16 more on the SD card");
+            h.icon = I_GRID, h.cat = CAT_APPS, h.tool = HOME_MORE, h.accent = th::c565(142, 142, 150);
+            for (int i = 0; i < A_COUNT; i++) l.a[l.n++] = home_tool(i);
+        } else {
+            const char *names[] = {"Academy", "Curbside", "Flight", "Groove", "MicroAI", "MicroKnowledge", "Rally", "SnakeByte", "Suncoast", "Wiki"};
+            const char *tags[] = {"Free courses", "Parking, with real physics", "Cessna 172 simulator", "Groovebox + Beat Quest", "Ask Claude or your own model",
+                                  "An offline library", "Racing with ghosts", "Learn Python", "Open city", "Wikipedia offline"};
+            for (int i = 0; i < 10; i++) add(names[i], tags[i], CAT_MORE);
+        }
+    }
+    if (more) {
+        cp_draw_home(gc, st, (float)sel, sel);
+        CydHomeAnim an;
+        an.pos = (float)sel;
+        an.t = 3;
+        cyd_draw_home(gy, st, sel, an, true);
         return true;
     }
     if (!strcmp(page, "home") || !strcmp(page, "homemove")) {

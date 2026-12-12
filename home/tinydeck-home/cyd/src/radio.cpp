@@ -3,9 +3,15 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "esp_wifi.h"
+#include "soc/soc_caps.h"
+#if SOC_BT_CLASSIC_SUPPORTED
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_gap_bt_api.h"
+#define HAVE_BT_CLASSIC 1
+#else
+#define HAVE_BT_CLASSIC 0   // the C5 has BLE only: no Classic Bluetooth scan to lend
+#endif
 #include <string.h>
 
 static uint8_t s_mode = RC_OFF, s_lo = 8, s_hi = 13, s_ch = 8;
@@ -39,6 +45,7 @@ static void IRAM_ATTR on_pkt(void *buf, wifi_promiscuous_pkt_type_t type)
     else if (type == WIFI_PKT_CTRL) c.ctrl++;
 }
 
+#if HAVE_BT_CLASSIC
 // ---- Classic Bluetooth discovery
 static BleDev s_bt[12];
 static volatile int s_nbt;
@@ -95,6 +102,12 @@ static bool bt_on()
     s_bt_on = true;
     return true;
 }
+#else
+static BleDev s_bt[1];
+static volatile int s_nbt;
+static void bt_off() {}
+static bool bt_on() { return false; }
+#endif
 
 uint8_t radio_mode() { return s_mode; }
 void radio_cmd(uint8_t mode, uint8_t lo, uint8_t hi)
@@ -123,7 +136,9 @@ void radio_cmd(uint8_t mode, uint8_t lo, uint8_t hi)
         s_hop_at = s_sec_at = millis();
     } else if (mode == RC_BT_SCAN) {
         s_nbt = 0;
+#if HAVE_BT_CLASSIC
         if (bt_on()) esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 10, 0);
+#endif
     }
 }
 

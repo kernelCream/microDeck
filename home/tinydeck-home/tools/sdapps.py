@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Packs the TinyDeck's SD-card apps: release/sdcard/tinydeck/apps/<Name>/{cardputer.bin, cyd.bin, info.txt}.
+"""Packs the TinyDeck's SD-card apps: release/sdcard/tinydeck/apps/<Name>/{cardputer.bin, cyd.bin, cyd-s3.bin, info.txt}
+(cyd.bin: the classic CYD's half; cyd-s3.bin: the CYD-S3's, for the apps ported to it).
+Since 2026-12-11 Flight, Groove and SnakeByte are SD apps too: their Cardputer images are the ones that were in
+the flash (release/builtin/, taken from the backup of 2026-12-11).
 Copy release/sdcard/ onto the card (or send it over USB: tools/push.py release/sdcard)."""
 import os, shutil
 D = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))   # the microDeck folder
@@ -9,7 +12,7 @@ APPS = [
     ('Code', 'Lua code editor (a small VS Code)', D + '/apps/tinydeck-code/cardputer/build/tdcode.bin', D + '/apps/tinydeck-code/cyd/build/tdcode_cyd.bin'),
     ('Sky', 'Planetarium', D + '/apps/tinydeck-sky/cardputer/build/sky.bin', D + '/apps/tinydeck-sky/cyd/build/sky_cyd.bin'),
     ('Keeper', 'Cozy lighthouse keeper', D + '/apps/tinydeck-keeper/cardputer/build/tinydeck_keeper.bin', D + '/apps/tinydeck-keeper/cyd/.pio/build/cyd/firmware.bin'),
-    ('Pinball', 'Nebula: a table across both screens', D + '/apps/tinydeck-pinball/cardputer/build/tinydeck_pinball.bin', D + '/apps/tinydeck-pinball/cyd/.pio/build/cyd/firmware.bin'),
+    ('Pinball', 'Nebula: a table across both screens', D + '/apps/tinydeck-pinball/cardputer/build/tinydeck_pinball.bin', ''),
     ('Tilt', 'TILT WORLDS: a marble maze you steer by tilting', D + '/apps/tinydeck-tilt/cardputer/build/tilt.bin', D + '/apps/tinydeck-tilt/cyd/build/tilt_cyd.bin'),
     ('Writer', 'Word processor: .odt .docx, PDF export', D + '/apps/tinydeck-writer/cardputer/build/writer.bin', D + '/apps/tinydeck-writer/cyd/build/writer_cyd.bin'),
     ('Wiki', 'Wikipedia offline: search, browse topics, ask', D + '/apps/tinydeck-wiki/cardputer/build/wiki.bin', D + '/apps/tinydeck-wiki/cyd/build/wiki_cyd.bin'),
@@ -20,8 +23,22 @@ APPS = [
     ('dark116', 'Linux-like terminal', D + '/systems/dark116/cardputer/build/dark116.bin', D + '/systems/dark116/cyd/.pio/build/cyd/firmware.bin'),
     ('Suncoast', 'Open city: walk, drive, take any car', D + '/apps/tinydeck-suncoast/cardputer/build/suncoast.bin', D + '/apps/tinydeck-suncoast/cyd/build/suncoast_cyd.bin'),
     ('Maps', 'Offline city maps: search below, the map on top', D + '/apps/tinydeck-maps/cardputer/build/maps.bin', D + '/apps/tinydeck-maps/cyd/.pio/build/cyd/firmware.bin'),
+    ('MicroAI', 'Ask Claude or your own model; answers on the big screen', D + '/apps/tinydeck-microai/cardputer/build/microai.bin', D + '/apps/tinydeck-microai/cyd/.pio/build/cyd/firmware.bin'),
+    ('MicroKnowledge', 'An offline library: encyclopedia, notes, courses, guides, flash cards', D + '/apps/tinydeck-knowledge/cardputer/build/knowledge.bin', D + '/apps/tinydeck-knowledge/cyd/.pio/build/cyd/firmware.bin'),
     ('Curbside', 'Parking, with real physics: twenty lots to master', D + '/apps/tinydeck-curbside/cardputer/build/curbside.bin', D + '/apps/tinydeck-curbside/cyd/build/curbside_cyd.bin'),
+    ('Flight', 'Cessna 172 simulator', D + '/home/tinydeck-home/release/builtin/flight.bin', D + '/apps/tinydeck-flight/cyd/.pio/build/cyd/firmware.bin'),
+    ('Groove', 'Groovebox + Beat Quest', D + '/home/tinydeck-home/release/builtin/groove.bin', D + '/apps/tinydeck-groove/cyd/.pio/build/cyd/firmware.bin'),
+    ('Rollaway', 'A marble that rolls between the screens', D + '/apps/tinydeck-rollaway/cardputer/build/rollaway.bin', ''),
+    ('SnakeByte', 'Learn Python', D + '/home/tinydeck-home/release/builtin/snakebyte.bin', D + '/systems/cyd-mirror/.pio/build/cyd-p1/firmware.bin'),
 ]
+# the CYD-S3 halves of the apps ported to it
+S3 = {'Maps': D + '/apps/tinydeck-maps/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Rally': D + '/apps/tinydeck-rally/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Flight': D + '/apps/tinydeck-flight/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Groove': D + '/apps/tinydeck-groove/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Code': D + '/apps/tinydeck-code/cyd/build_s3/tdcode_cyd.bin',
+      'Rollaway': D + '/apps/tinydeck-rollaway/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Pinball': D + '/apps/tinydeck-pinball/cyd/.pio/build/cyd-s3/firmware.bin'}
 shutil.rmtree(OUT, ignore_errors=True)
 for name, tag, cp, cyd in APPS:
     d = os.path.join(OUT, name)
@@ -29,18 +46,7 @@ for name, tag, cp, cyd in APPS:
     shutil.copy(cp, os.path.join(d, 'cardputer.bin'))
     if cyd and os.path.exists(cyd):
         shutil.copy(cyd, os.path.join(d, 'cyd.bin'))
-    open(os.path.join(d, 'info.txt'), 'w').write('name=%s\ntagline=%s\n' % (name, tag))
+    if name in S3 and os.path.exists(S3[name]):
+        shutil.copy(S3[name], os.path.join(d, 'cyd-s3.bin'))
+    open(os.path.join(d, 'info.txt'), 'w').write('name=%s\ntagline=%s\n' % (name, tag) + ('icon=moon\naccent=#FF5A36\n' if name == 'Rollaway' else ''))
     print('%-6s cardputer %4d KB  cyd %4d KB' % (name, os.path.getsize(cp) // 1024, os.path.getsize(cyd) // 1024 if os.path.exists(cyd) else 0))
-
-# The CYD halves of the firmwares built into the Cardputer (Flight, Groove, SnakeByte's second screen):
-# Home copies them from /tinydeck/cyd/ into the CYD's "sd" slot when one starts.
-CYD = os.path.join(os.path.dirname(OUT), 'cyd')
-os.makedirs(CYD, exist_ok=True)
-for name, path in [('flight', D + '/apps/tinydeck-flight/cyd/.pio/build/cyd/firmware.bin'),
-                   ('groove', D + '/apps/tinydeck-groove/cyd/.pio/build/cyd/firmware.bin'),
-                   ('mirror', D + '/systems/cyd-mirror/.pio/build/cyd-p1/firmware.bin')]:
-    if os.path.exists(path):
-        shutil.copy(path, os.path.join(CYD, name + '.bin'))
-        print('cyd/%-6s %4d KB' % (name, os.path.getsize(path) // 1024))
-    else:
-        print('cyd/%-6s not built (%s)' % (name, os.path.relpath(path, D)))

@@ -1,6 +1,8 @@
 // SSH: saved connections, password (or keyboard-interactive) login, an xterm shell. The CYD is the
 // terminal (64 x 27); the Cardputer shows a window of it that follows the cursor. Host keys are
 // remembered the first time (SHA-256 fingerprint) and a change is refused with a warning.
+#include <memory>
+#include <new>
 #include "menu.h"
 #include "net.h"
 #include "vt.h"
@@ -183,6 +185,8 @@ void session_task(void *arg)
 
 // ---------------------------------------------------------------- the terminal page
 class Terminal : public Page {
+    std::unique_ptr<uint16_t[]> row_;   // a row of the terminal, drawn
+
 public:
     explicit Terminal(const Profile &p)
     {
@@ -263,7 +267,9 @@ public:
         c0 = c0 < 0 ? 0 : c0 > COLS - vc ? COLS - vc : c0;
         int r0 = term_.y - vr + 1;
         r0 = r0 < 0 ? 0 : r0 > ROWS - vr ? ROWS - vr : r0;
-        static uint16_t row[240 * 10];
+        if (!row_) row_.reset(new (std::nothrow) uint16_t[240 * 10]);   // (the page's own: no RAM held when SSH is closed)
+        uint16_t *row = row_.get();
+        if (!row) return;
         for (int r = 0; r < vr; r++) {
             int y = 13 + r * f.h;
             if (!g.rows(y, f.h)) continue;
@@ -279,9 +285,9 @@ public:
             snprintf(t, sizeof t, "%.25s", s_->status);
             lnk::page(P_SSH, 0, 0, 0, t);
             // a CYD that (re)started: repaint its terminal from ours
-            static char rep[8192];
-            size_t n = term_.dump(rep, sizeof rep);
-            for (size_t o = 0; o < n; o += 400) lnk::send(L_TERM, rep + o, (int)(n - o < 400 ? n - o : 400));
+            std::unique_ptr<char[]> buf(new (std::nothrow) char[8192]);   // (only while it's sent)
+            size_t n = buf ? term_.dump(buf.get(), 8192) : 0;
+            for (size_t o = 0; o < n; o += 400) lnk::send(L_TERM, buf.get() + o, (int)(n - o < 400 ? n - o : 400));
         } else if (s_->state != last_state_) {
             last_state_ = s_->state;
             char t[26];

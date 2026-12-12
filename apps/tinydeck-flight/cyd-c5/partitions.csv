@@ -1,0 +1,11 @@
+# TinyDeck Home on the CYD-C5 (16 MB flash). Same names as the CYD's table (the apps look them up), with
+# room to spare: "sd" takes an app's CYD side (4 MB, the CYD has 768 KB), "gbcart" GBDuo 2's cartridges
+# (4 MB), "store" is free for apps' data kept on the big screen's side (assets, caches).
+# nvs stays where rallyC5 had it, so its touch setup ("rc5"/"tcal") carries over.
+# Name,    Type, SubType, Offset,    Size
+nvs,       data, nvs,     0x9000,    0x6000
+otadata,   data, ota,     0xF000,    0x2000
+factory,   app,  factory, 0x20000,   0x300000
+sd,        app,  ota_0,   0x320000,  0x400000
+gbcart,    data, 0x41,    0x720000,  0x400000
+store,     data, fat,     0xB20000,  0x4E0000

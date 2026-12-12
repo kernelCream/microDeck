@@ -2,9 +2,14 @@
 // Same panel settings as the LovyanGFX ones the other TinyDeck CYD apps use (rotation 3, BGR).
 #pragma once
 #include <stdint.h>
+#include "sdkconfig.h"
 
 namespace lcd {
 void init();
+#if CONFIG_IDF_TARGET_ESP32S3
+void set_flip(bool flip);                   // the CYD-S3 turned round (Home's "flip"): before init()
+void set_vcom(uint8_t v);                   // this panel's VCOM (Home's tuning): before init()
+#endif
 uint32_t write_hz();                        // 80 MHz if the panel passed the read-back check, else 40
 void backlight(int pct);                    // 0..100
 // a full screen: set the window once, then send bands of rows (big-endian RGB565) in order

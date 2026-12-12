@@ -14,10 +14,18 @@
 #include "esp_freertos_hooks.h"
 #include "esp_image_format.h"
 #include "esp_app_format.h"
+#ifdef CYD_C5
+#define CYD_BOARD_NAME "CYD-C5 (NiceMCU C5 2.8 IPS)"
+#elif defined(CYD_S3)
+#define CYD_BOARD_NAME "CYD-S3 (ESP32-S3 2.8 IPS)"
+#else
+#define CYD_BOARD_NAME "CYD ESP32-2432S028"
+#endif
 #include <algorithm>
 
 SysBoard g_sysb;
 uint32_t g_cyd_rx, g_cyd_tx, g_cyd_frames_in, g_cyd_link_errors;   // counted by main.cpp
+uint32_t g_cyd_baud = 2000000;   // the link's speed now (main.cpp)
 uint32_t g_cyd_ui_frames, g_cyd_ui_busy_us;
 uint32_t g_display_hz;   // set by main.cpp once the display's speed is chosen
 void radio_send(uint8_t type, const void *p, int n);
@@ -42,12 +50,16 @@ static void collect_static()
     esp_chip_info_t ci;
     esp_chip_info(&ci);
     snprintf(s.model, sizeof s.model, "%s", ESP.getChipModel());
-    snprintf(s.board, sizeof s.board, "CYD ESP32-2432S028");
+    snprintf(s.board, sizeof s.board, "%s", CYD_BOARD_NAME);
     s.rev_major = (uint8_t)(ci.revision);
     s.rev_minor = 0;
     s.cores = ci.cores;
     s.features = ((ci.features & CHIP_FEATURE_WIFI_BGN) ? FEAT_WIFI : 0) | ((ci.features & CHIP_FEATURE_BLE) ? FEAT_BLE : 0) |
                  ((ci.features & CHIP_FEATURE_BT) ? FEAT_BT : 0) | ((ci.features & CHIP_FEATURE_EMB_FLASH) ? FEAT_EMB_FLASH : 0);
+#ifdef CHIP_FEATURE_IEEE802154
+    if (ci.features & CHIP_FEATURE_IEEE802154) s.features |= FEAT_802154;
+#endif
+    if (ESP.getPsramSize()) s.features |= FEAT_PSRAM;
     uint64_t mac = ESP.getEfuseMac();
     for (int i = 0; i < 6; i++) s.mac[i] = (uint8_t)(mac >> (8 * i));
     s.reset_reason = (uint8_t)esp_reset_reason();
@@ -67,10 +79,14 @@ static void collect_static()
     s.display_hz = g_display_hz;
     s.display_w = 320;
     s.display_h = 240;
+#ifdef ARDUINO_COMPAT
+    snprintf(s.sdk, sizeof s.sdk, "ESP-IDF %s", ESP.getSdkVersion() + (ESP.getSdkVersion()[0] == 'v' ? 1 : 0));
+#else
     snprintf(s.sdk, sizeof s.sdk, "Arduino %d.%d.%d / IDF %s", ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH,
              ESP.getSdkVersion() + (ESP.getSdkVersion()[0] == 'v' ? 1 : 0));
+#endif
     // "v4.4.7-dirty" -> the version only
-    char *dash = strchr(s.sdk + 8, '-');
+    char *dash = strchr(s.sdk + 7, '-');
     if (dash) *dash = 0;
     snprintf(s.built, sizeof s.built, "%.6s %.4s %.5s", __DATE__, __DATE__ + 7, __TIME__);
     snprintf(s.app, sizeof s.app, "TinyDeck Home");
@@ -116,7 +132,11 @@ static void collect_tasks(const uint8_t *core_load)
         t.cpu = 255;
         if (!strcmp(nm, "IDLE0")) t.cpu = 100 - core_load[0];
         if (!strcmp(nm, "IDLE1")) t.cpu = 100 - core_load[1];
+#ifdef CYD_C5
+        if (!strcmp(nm, "loopTask")) t.cpu = core_load[0];   // one core here
+#else
         if (!strcmp(nm, "loopTask")) t.cpu = core_load[1];   // nearly all of core 1's work
+#endif
         BaseType_t core = xTaskGetAffinity(h);
         t.core = core == 0 ? 0 : core == 1 ? 1 : 2;
         t.prio = (uint8_t)uxTaskPriorityGet(h);
@@ -139,13 +159,16 @@ static void collect_dyn(float secs, uint8_t *load)
     memset(&d, 0, sizeof d);
     // the cores: the share of the second their idle task did not get
     static int64_t prev[2];
-    for (int c = 0; c < 2; c++) {
+    int ncores = g_sysb.have_st[CHIP_CYD] && g_sysb.st[CHIP_CYD].cores ? g_sysb.st[CHIP_CYD].cores : 2;
+    load[1] = 0;
+    for (int c = 0; c < ncores && c < 2; c++) {
         int64_t idle = s_idle_us[c] - prev[c];
         prev[c] = s_idle_us[c];
         int busy = 100 - (int)(idle / (secs * 10000.0f));
         load[c] = (uint8_t)(busy < 0 ? 0 : busy > 100 ? 100 : busy);
         d.cpu[c] = load[c];
     }
+    if (ncores < 2) d.cpu[1] = 0;   // the C5: one core
     d.temp_c10 = (int16_t)(temperatureRead() * 10);
     d.uptime_s = millis() / 1000;
     d.heap_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -166,12 +189,17 @@ static void collect_dyn(float secs, uint8_t *load)
     d.link_rx = (uint32_t)((g_cyd_rx - prx) / secs);
     d.link_tx = (uint32_t)((g_cyd_tx - ptx) / secs);
     d.link_frames = (uint16_t)((g_cyd_frames_in - pfr) / secs);
+    d.link_baud = g_cyd_baud;
     d.link_errors = (uint16_t)std::min<uint32_t>(65535, g_cyd_link_errors);
     prx = g_cyd_rx; ptx = g_cyd_tx; pfr = g_cyd_frames_in;
     d.tasks = (uint16_t)uxTaskGetNumberOfTasks();
     d.batt_mv = 0;
     d.batt_pct = -1;
+#if defined(CYD_C5) || defined(CYD_S3)
+    d.light = 0;   // no light sensor on this board
+#else
     d.light = (uint16_t)analogRead(34);   // the LDR on the back: more light, a lower reading
+#endif
     uint8_t rm = radio_mode();
     d.radio = rm == RC_WIFI_SCAN ? 2 : rm == RC_WIFI_MON ? 3 : rm == RC_BT_SCAN ? 4 : 0;
     d.accel[0] = d.accel[1] = d.accel[2] = 0x7FFF;
@@ -181,8 +209,14 @@ static void collect_dyn(float secs, uint8_t *load)
 void sys_cyd_start()
 {
     esp_register_freertos_idle_hook_for_cpu(idle0, 0);
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1 || (defined(portNUM_PROCESSORS) && portNUM_PROCESSORS > 1)
     esp_register_freertos_idle_hook_for_cpu(idle1, 1);
+#else
+    (void)idle1;
+#endif
+#if !defined(CYD_C5) && !defined(CYD_S3)
     analogSetPinAttenuation(34, ADC_11db);
+#endif
 }
 // while the System page shows: once a second, everything every few seconds
 void sys_cyd_tick(bool active)

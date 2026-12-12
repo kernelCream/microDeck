@@ -20,6 +20,10 @@ enum : uint8_t {
     R_ROAD = 64, R_PLACE = 80, R_HOOD = 96, R_WATER = 112, R_PARK = 128, R_POI = 144, R_UI = 160, R_MOTOR = 176,
 };
 
+// the touch controls and lists drawn over the map (the CYD): cards, their edge, icons, a picked row, and
+// text ramps that fade from those backgrounds, so letters on them are smooth
+enum : uint8_t { C_UI_CARD = 48, C_UI_EDGE, C_UI_ICON, C_UI_SEL, C_UI_FAINT, R_CARD = 192, R_CARDDIM = 208, R_SEL = 224 };
+
 struct RGB { uint8_t r, g, b; };
 struct Ramp { uint8_t idx; RGB halo, text; };
 
@@ -75,6 +79,20 @@ inline void palette(uint16_t *pal, bool night)
     auto c565 = [](int r, int g, int b) { return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)); };
     for (int i = 0; i < 256; i++) pal[i] = c565(255, 0, 255);
     for (int i = 0; i < C_COUNT; i++) pal[i] = c565(base[i].r, base[i].g, base[i].b);
+    // the controls: white cards by day, dark grey ones by night
+    static const RGB UI_DAY[5] = {{255, 255, 255}, {206, 204, 200}, {58, 58, 62}, {232, 232, 236}, {150, 150, 156}};
+    static const RGB UI_NIGHT[5] = {{44, 44, 48}, {70, 70, 76}, {232, 232, 238}, {66, 66, 72}, {120, 120, 128}};
+    const RGB *ui = night ? UI_NIGHT : UI_DAY;
+    for (int i = 0; i < 5; i++) pal[C_UI_CARD + i] = c565(ui[i].r, ui[i].g, ui[i].b);
+    static const Ramp UI_RAMPS_DAY[3] = {{R_CARD, {255, 255, 255}, {28, 28, 30}}, {R_CARDDIM, {255, 255, 255}, {128, 128, 134}}, {R_SEL, {232, 232, 236}, {0, 0, 0}}};
+    static const Ramp UI_RAMPS_NIGHT[3] = {{R_CARD, {44, 44, 48}, {242, 242, 246}}, {R_CARDDIM, {44, 44, 48}, {150, 150, 158}}, {R_SEL, {66, 66, 72}, {255, 255, 255}}};
+    const Ramp *ur = night ? UI_RAMPS_NIGHT : UI_RAMPS_DAY;
+    for (int k = 0; k < 3; k++)
+        for (int s = 0; s < 16; s++) {
+            float t = s / 15.0f;
+            pal[ur[k].idx + s] = c565((int)(ur[k].halo.r + (ur[k].text.r - ur[k].halo.r) * t + 0.5f), (int)(ur[k].halo.g + (ur[k].text.g - ur[k].halo.g) * t + 0.5f),
+                                      (int)(ur[k].halo.b + (ur[k].text.b - ur[k].halo.b) * t + 0.5f));
+        }
     for (int k = 0; k < 8; k++) {
         const Ramp &r = ramps[k];
         for (int s = 0; s < 16; s++) {

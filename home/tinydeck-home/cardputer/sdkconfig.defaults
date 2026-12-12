@@ -36,3 +36,11 @@ CONFIG_LWIP_MAX_SOCKETS=10
 CONFIG_MBEDTLS_HARDWARE_AES=y
 CONFIG_MBEDTLS_HARDWARE_SHA=y
 CONFIG_MBEDTLS_HARDWARE_MPI=y
+# Files reads SnakeByte's ("vfs", MicroPython) and dark116's ("rootfs") LittleFS, read-only: names as long
+# as MicroPython allows, or its file system won't mount
+CONFIG_LITTLEFS_OBJ_NAME_LEN=255
+CONFIG_LITTLEFS_MAX_PARTITIONS=2
+CONFIG_LITTLEFS_USE_MTIME=y
+CONFIG_LITTLEFS_MTIME_USE_SECONDS=y
+# 2026-12-10: assertion messages left out (the checks stay): ~70 KB back in the factory slot, room for Files
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y

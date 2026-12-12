@@ -17,7 +17,14 @@ uint8_t g_check_bad[2], g_check_order, g_checks;
 namespace lcd {
 namespace {
 
+#if CONFIG_IDF_TARGET_ESP32S3
+// the CYD-S3 (Hosyond ESP32-S3 2.8" IPS): the panel on SPI2's own pins (IO_MUX), backlight on 45
+constexpr int P_MOSI = 11, P_MISO = 13, P_SCLK = 12, P_CS = 10, P_DC = 46, P_BL = 45;
+uint8_t s_madctl = 0xB8, s_vcom = 0xBD;   // LovyanGFX rotation 3 (or 1, 0x6C, turned round), BGR
+#else
 constexpr int P_MOSI = 13, P_MISO = 12, P_SCLK = 14, P_CS = 15, P_DC = 2, P_BL = 21;
+uint8_t s_madctl = 0xB8;
+#endif
 constexpr int W = 320, H = 240;
 spi_device_handle_t s_fast, s_slow;
 uint32_t s_hz = 40000000;
@@ -131,6 +138,10 @@ void backlight(int pct)
 }
 
 uint32_t write_hz() { return s_hz; }
+#if CONFIG_IDF_TARGET_ESP32S3
+void set_flip(bool flip) { s_madctl = flip ? 0x6C : 0xB8; }
+void set_vcom(uint8_t v) { s_vcom = v; }
+#endif
 
 void init()
 {
@@ -165,9 +176,32 @@ void init()
     spi_device_handle_t f80 = add(80000000), f40 = add(40000000);
     s_slow = add(16000000);
 
-    // the same set-up as LovyanGFX's Panel_ILI9341 (which the other TinyDeck CYD apps use)
     cmd(f40, 0x01);
     vTaskDelay(pdMS_TO_TICKS(150));
+#if CONFIG_IDF_TARGET_ESP32S3
+    // the IPS panel wants its maker's values (read out of the demo it shipped with), as TinyDeck Home sets
+    // it (boards/cyd_s3_board.h): VCOM above all, or pictures stick
+    static const uint8_t init_cmds[] = {
+        0xCF, 3, 0x00, 0xC1, 0x30,
+        0xED, 4, 0x64, 0x03, 0x12, 0x81,
+        0xE8, 3, 0x85, 0x00, 0x78,
+        0xCB, 5, 0x39, 0x2C, 0x00, 0x34, 0x02,
+        0xF7, 1, 0x20,
+        0xEA, 2, 0x00, 0x00,
+        0xC0, 1, 0x13,
+        0xC1, 1, 0x13,
+        0xC5, 2, 0x22, 0x35,
+        0xC7, 1, 0xBD,
+        0xF6, 2, 0x01, 0x30,
+        0xB1, 2, 0x00, 0x1B,
+        0xF2, 1, 0x00,
+        0x26, 1, 0x01,
+        0xE0, 15, 0x0F, 0x35, 0x31, 0x0B, 0x0E, 0x06, 0x49, 0xA7, 0x33, 0x07, 0x0F, 0x03, 0x0C, 0x0A, 0x00,
+        0xE1, 15, 0x00, 0x0A, 0x0F, 0x04, 0x11, 0x08, 0x36, 0x58, 0x4D, 0x07, 0x10, 0x0C, 0x32, 0x34, 0x0F,
+        0xB6, 3, 0x08, 0xC2, 0x27,
+        0x00};
+#else
+    // the same set-up as LovyanGFX's Panel_ILI9341 (which the other TinyDeck CYD apps use)
     static const uint8_t init_cmds[] = {
         0xEF, 3, 0x03, 0x80, 0x02,
         0xCF, 3, 0x00, 0xC1, 0x30,
@@ -187,6 +221,7 @@ void init()
         0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F,
         0xB6, 3, 0x08, 0xC2, 0x27,
         0x00};
+#endif
     for (const uint8_t *p = init_cmds; *p;) {
         uint8_t c = *p++, n = *p++;
         cmd_data(f40, c, p, n);
@@ -197,9 +232,13 @@ void init()
     cmd(f40, 0x38);
     uint8_t v = 0x55;
     cmd_data(f40, 0x3A, &v, 1);   // 16 bits a pixel
-    v = 0xB8;                     // MV | MY | ML | BGR: LovyanGFX rotation 3
-    cmd_data(f40, 0x36, &v, 1);
+    cmd_data(f40, 0x36, &s_madctl, 1);   // MV | MY | ML | BGR: LovyanGFX rotation 3
+#if CONFIG_IDF_TARGET_ESP32S3
+    cmd(f40, 0x21);               // IPS: inverted
+    if (s_vcom != 0xBD) cmd_data(f40, 0xC7, &s_vcom, 1);   // this panel's own VCOM
+#else
     cmd(f40, 0x20);               // no inversion
+#endif
     cmd(f40, 0x29);               // on
     vTaskDelay(pdMS_TO_TICKS(50));
     // can it take 80 MHz? A random pattern read back exactly can't be luck: that alone decides.
@@ -221,8 +260,7 @@ void frame_begin()
     if (++n % 120 == 0) {
         uint8_t v = 0x55;
         cmd_data(s_fast, 0x3A, &v, 1);
-        v = 0xB8;
-        cmd_data(s_fast, 0x36, &v, 1);
+        cmd_data(s_fast, 0x36, &s_madctl, 1);
         cmd(s_fast, 0x29);
     }
     cs(0);
