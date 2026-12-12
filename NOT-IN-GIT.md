@@ -53,7 +53,7 @@ Pinball reads too. Its default art is drawn for that fit (`apps/tinydeck-pinball
 | `data/backups/2026-12-11/` | 45 MB | full flash dumps of the Cardputer and CYD-S3 before the SD-app move | restoring a chip; **holds Wi-Fi passwords: never publish** |
 | `esp32/backup/`, `esp32/firmware-library/`, `esp32/release/` | 0.5 GB | older flash backups and prebuilt images | history only |
 | `esp32/tools/micropython/` | 0.5 GB | MicroPython v1.29.0 + the patch in `esp32/tools/` | rebuilding SnakeByte (README: *Only for some parts*) |
-| `home/tinydeck-home/release/` | 47 MB | the last SD-card tree, full images, and **`builtin/{flight,groove,snakebyte}.bin`** | `sdapps.py` copies those three as the Cardputer halves of Flight, Groove and SnakeByte. On a new PC, build Flight and Groove from `apps/` and SnakeByte with `esp32/tools/build_firmware.sh`, then put the `.bin` files in `release/builtin/` (or copy the old ones over) |
+| `home/tinydeck-home/release/` | 47 MB | the last SD-card tree and full images | rebuilt by `sdapps.py` / `compose.py`. Only `builtin/{flight,groove,snakebyte}.bin` (2.6 MB, the Cardputer halves `sdapps.py` copies for Flight, Groove and SnakeByte) **are in git**, so a new PC needn't rebuild SnakeByte's MicroPython |
 | `third-party/NucleoOs/` | 4.4 GB | someone else's project, kept for reference | never needed |
 | `hardware/` | 2 MB | the 3D-printed case (STL), private by choice | printing a case |
 

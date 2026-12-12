@@ -33,6 +33,10 @@ venv/
 /esp32/firmware-library/
 /esp32/tools/firmware/
 release/
+# except Home's three images that sdapps.py copies as the Cardputer halves of Flight, Groove, SnakeByte
+!/home/tinydeck-home/release/
+/home/tinydeck-home/release/*
+!/home/tinydeck-home/release/builtin/
 *.img
 
 # ---- games and art from ROMs: never in the repo
