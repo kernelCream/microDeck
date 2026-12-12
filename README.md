@@ -1,10 +1,11 @@
 # microDeck / TinyDeck
 
 A two-screen pocket computer built from an **M5Stack Cardputer ADV** (ESP32-S3: keyboard, speaker,
-240x135 screen, microSD) and a **CYD** (ESP32-2432S028: 320x240 touch screen) mounted above it. Both
-chips run code and talk over a 2 Mbaud serial link, so every program is written in two halves: the
-Cardputer usually handles input, sound, files, Wi-Fi and the logic, and the CYD draws the big
-picture and handles touch.
+240x135 screen, microSD) and a 2.8" 320x240 touch screen mounted above it: since 2026-12-11 the
+**CYD-S3** (Hosyond ESP32-S3, capacitive touch, 16 MB flash, 8 MB PSRAM), before that the classic **CYD**
+(ESP32-2432S028). Both chips run code and talk over a serial link (2 Mbaud in apps, 5 Mbaud in Home on
+the CYD-S3), so every program is written in two halves: the Cardputer usually handles input, sound,
+files, Wi-Fi and the logic, and the top screen draws the big picture and handles touch.
 
 **TinyDeck Home** is the operating system on both chips: a launcher with a dock, settings, Wi-Fi,
 Bluetooth, IR, SSH, a level, system tools and weather. From the card it starts **SD apps** (games,
@@ -13,7 +14,8 @@ half onto its chip. Hold **G0** for 2 s in any app to go back to Home.
 
 This repository has the source, build scripts and PC test tools. It does not
 include build output, toolchains, flash backups, large data packs or game ROMs. **What you need to
-download** below lists all of them and where to get them.
+download** below lists all of them and where to get them, and **[NOT-IN-GIT.md](NOT-IN-GIT.md)** says
+what is left out, which of it is already on the deck's SD card, and what a new PC needs to start.
 
 ---
 
@@ -38,7 +40,8 @@ download** below lists all of them and where to get them.
 | Part | Notes |
 |---|---|
 | **M5Stack Cardputer ADV** | ESP32-S3, 8 MB flash, no PSRAM. Its stock 1750 mAh battery powers both boards. The original (non-ADV) Cardputer is not supported: the keyboard, codec and pins differ. |
-| **CYD, ESP32-2432S028** ("Cheap Yellow Display") | 2.8" 320x240 ILI9341 + XPT2046 resistive touch, ESP32, 4 MB flash. Get the **ILI9341** version; the "2USB" ST7789 variants need display changes. |
+| **CYD-S3** (Hosyond ESP32-S3 2.8" IPS, "ES3C28P") | The top screen since 2026-12-11: ILI9341V IPS + FT6336G capacitive touch, 16 MB flash, 8 MB PSRAM. Pins, panel values and USB test commands in `home/tinydeck-home/cyd/S3.md`. Its UART connector goes to the Cardputer's G3/G4 either way round (Home finds the order). |
+| **CYD, ESP32-2432S028** ("Cheap Yellow Display"), the earlier top screen | 2.8" 320x240 ILI9341 + XPT2046 resistive touch, ESP32, 4 MB flash. Get the **ILI9341** version; the "2USB" ST7789 variants need display changes. |
 | A 4-wire cable | From the CYD's **P1** connector (JST 1.25 mm, 4 pin) to the Cardputer's **EXT** header. |
 | microSD card | FAT32. 4 GB is enough without the Wikipedia data, 2 GB+ more with it. |
 | A case (optional) | Anything that holds the CYD above the Cardputer. The 3D-printed case files are not published here. |
@@ -57,6 +60,11 @@ The CYD's UART0 is also its USB-serial port (CH340). So:
 - **Flash the CYD with the Cardputer unplugged from it, or at least switched off.** The two boards share
   5 V, and the Cardputer would talk on the same RX line.
 - The Cardputer shows up as `/dev/ttyACM0` (native USB), the CYD as `/dev/ttyUSB0`.
+- **The CYD-S3 is also an ESP32-S3 on `/dev/ttyACM0`.** Run `home/tinydeck-home/tools/which.sh` before
+  every flash: it says `cardputer` or `cyd-s3`. Writing one's image into the other blanks its screen.
+- **Where the screens sit** (for the apps that roll a ball from one to the other, Rollaway and Pinball):
+  the Cardputer screen's centre is **6.5 mm left** of the top screen's, **20.0 mm** below its lower edge,
+  as fitted by eye in Rollaway (G). Kept in NVS `rollaway`/`set`; Pinball reads it.
 
 ---
 
@@ -102,7 +110,7 @@ cd ~/Documents/microDeck
 
 # 2. ESP-IDF v5.5.2
 mkdir -p ~/esp && git clone -b v5.5.2 --recursive https://github.com/espressif/esp-idf ~/esp/esp-idf
-~/esp/esp-idf/install.sh esp32,esp32s3
+~/esp/esp-idf/install.sh esp32,esp32s3,esp32c5
 
 # 3. Python tools (esptool, pyserial, Pillow, PlatformIO, …)
 python3 -m venv esp32/tools/venv
@@ -152,7 +160,22 @@ Touch needs a calibration, which **TinyDeck Groove** makes and Home reuses (same
 namespace `groove`). Start Groove from Home once and tap the three targets. Hold the CYD's BOOT
 button at power-on in Groove to redo it. Until then, Home's CYD screen works but ignores touch.
 
+**The CYD-S3** (the top screen now) is an ESP32-S3 on its own USB, also `/dev/ttyACM0`: check with
+`home/tinydeck-home/tools/which.sh` first. The first time, erase `otadata` (0xe000) so it boots Home:
+
+```sh
+cd home/tinydeck-home/cyd
+pio run -e cyd-s3 -t upload --upload-port /dev/ttyACM0
+```
+
+Touch is capacitive and needs no calibration. The apps' top halves for it are `cyd-s3.bin` (env `cyd-s3`
+in each app's `cyd/`, or `cyd/build.sh s3` for Code).
+
 ### 3. The full images (optional: Home plus the built-in firmwares)
+
+> Since 2026-12-11 Flight, Groove and SnakeByte are SD apps like the rest (their Cardputer images are
+> `home/tinydeck-home/release/builtin/*.bin`, see NOT-IN-GIT.md), and Home's Cardputer flash has the
+> slots in the table under *Flash layout*. The steps below are for the older layout.
 
 Home's Cardputer flash has fixed slots for three firmwares that are not on the card: **SnakeByte**
 (MicroPython), **Groove** and **Flight**. Build them, then compose one image per chip:
@@ -212,7 +235,8 @@ python3 home/tinydeck-home/tools/push.py home/tinydeck-home/release/sdcard /dev/
 
 ```
 /tinydeck/apps/<Name>/cardputer.bin   an SD app: the Cardputer half
-                    /cyd.bin         the CYD half (optional)
+                    /cyd-s3.bin      the CYD-S3 half (the apps ported to it)
+                    /cyd.bin         the classic CYD half (optional)
                     /info.txt        name=… tagline=…
 /tinydeck/cyd/flight.bin             CYD halves of the built-in firmwares
              /groove.bin
@@ -252,13 +276,16 @@ python3 home/tinydeck-home/tools/push.py home/tinydeck-home/release/sdcard /dev/
 
 ### Flash layout and app switching
 
-| Cardputer (8 MB) | | CYD (4 MB) | |
+Since 2026-12-11 (`home/tinydeck-home/cardputer/partitions.csv`, `cyd/partitions_s3.csv`):
+
+| Cardputer (8 MB) | | CYD-S3 (16 MB) | |
 |---|---|---|---|
-| `factory` 0x010000 | TinyDeck Home | `factory` 0x010000 | TinyDeck Home (CYD) |
-| `sd` 0x170000 (2.8 MB) | the current SD app | `sd` 0x1B0000 (768 KB) | the current SD app's CYD half |
-| `snakebyte` 0x440000 | MicroPython + SnakeByte | `gbcart` 0x270000 | GBDuo 2's cartridge store |
-| `groove`, `flight` | built-in firmwares | | |
-| `vfs`, `rootfs`, `ghosts` | SnakeByte files, dark116's root filesystem, Rally's ghost laps | | |
+| `factory` 0x010000 (2 MB) | TinyDeck Home | `factory` 0x010000 (2 MB) | TinyDeck Home (top screen) |
+| `maps` 0x210000, `notes` 0x2D0000 (768 KB each) | Maps and Notes, kept installed | `maps` 0x210000, `notes` 0x310000 (1 MB each) | their top halves |
+| `sd` 0x390000 (3.3 MB) | the current SD app | `app0`..`app2` 0x410000.. (2 MB each) | the last three apps' top halves (a cache: the one used longest ago makes way) |
+| `vfs`, `rootfs`, `ghosts` | SnakeByte files, dark116's root filesystem, Rally's ghost laps | `gbcart` 0xA10000, `storage` 0xE10000 | GBDuo 2's cartridges, LittleFS |
+
+The classic CYD (4 MB) keeps `factory` + one `sd` slot + `gbcart`.
 
 Starting an SD app:
 
@@ -288,10 +315,12 @@ CYD's touch calibration.
 
 | Folder | What it is |
 |---|---|
+| `home/tinydeck-home/cyd-c5` | TinyDeck Home's CYD side for the **CYD-C5** (NiceMCU-C5 2.8" IPS, ESP32-C5), the classic CYD's replacement: same sources as `cyd/`, built with ESP-IDF. Wiring, measurements and the architecture plan in its README. |
 | `home/tinydeck-home` | **TinyDeck Home**. `cardputer/` (ESP-IDF), `cyd/` (PlatformIO), `shared/` (link protocol, views, fonts, icons both use), `tools/` (`compose.py`, `flash.sh`, `sdapps.py`, `push.py`, PC screen previews in `tools/host`). |
 | `apps/` | SD apps, each with `cardputer/`, `cyd/`, `shared/` (protocol + code both chips use), `tools/` (PC tests, data makers) and often a README. |
 | `systems/dark116` | A Unix-like OS: bash-compatible shell, ~200 commands, the CYD as its 80x30 terminal. Runs as an SD app. |
 | `systems/gbduo2` | Game Boy / Color in lockstep on both chips (see its README). `systems/gbduo` is the first version (the game on the Cardputer, streamed to the CYD). |
+| `rallyC5` | Test (paused): TinyDeck Rally alone on the NM-CYD-C5 (ESP32-C5, capacitive touch), with the board's pin map and C5 performance notes, for swapping the CYD for the C5. See its README. |
 | `systems/cyd-mirror` | CYD firmware that acts as a second screen over the link (SnakeByte's CYD half). |
 | `esp32/` | **SnakeByte OS**, the MicroPython learning OS (`firmware/pyos`, board definition in `firmware/board/CARDPUTER_ADV`), its PC simulator (`sim/`) and build/flash tools (`tools/`). |
 | `requirements.txt` | Python packages for all the tools. |
@@ -304,11 +333,14 @@ CYD's touch calibration.
 |---|---|---|
 | Suncoast | `apps/tinydeck-suncoast` | Open coastal city: voxel 3D on the CYD, minimap below; walk or take any car. |
 | Rally | `apps/tinydeck-rally` | Rally racing: 500 Hz physics and sound below, the 3D stage on top. |
+| MicroAI | `apps/tinydeck-microai` | Chat with Claude (Anthropic API) or a model on your network (Ollama): type below, the answer streams in, formatted, on top. |
+| MicroKnowledge | `apps/tinydeck-knowledge` | An offline research station: encyclopedia (Wiki's pack), notes with `[[links]]`, courses, a reference library and spaced-repetition flash cards. Search everything below, read on top. |
 | Academy | `apps/tinydeck-academy` | Free courses offline: every Wikibooks book (~3,000) with figures and formulas; catalogue below, the lesson on top. Needs its pack on the card. |
 | Curbside | `apps/tinydeck-curbside` | Parking with real car physics: the lot from above on the CYD, the parking camera and dash below. |
 | Clump | `apps/tinydeck-clump` | Roll things up into a growing clump. |
 | Flight | `apps/tinydeck-flight` | Cessna 172 flight sim with instruments and missions (built into Home's flash). |
-| Pinball | `apps/tinydeck-pinball` | "Nebula", a table across both screens. |
+| Pinball | `apps/tinydeck-pinball` | "Nebula", a table across both screens: the ball drops through a gate straight above the Cardputer screen and crosses the real gap (Rollaway's method); CYD-S3 top half, touch flippers. |
+| Rollaway | `apps/tinydeck-rollaway` | A marble that rolls from one screen onto the other at their real sizes and places; tilt, keys or touch. Fits the screens (G). |
 | Tilt Worlds | `apps/tinydeck-tilt` | Marble labyrinth steered with the accelerometer. |
 | Umbra | `apps/tinydeck-umbra` | Platformer: the Light world on one screen, the Shadow world on the other. |
 | Keeper | `apps/tinydeck-keeper` | Lighthouse keeper with a voxel island. |
@@ -347,7 +379,8 @@ Kept out on purpose. Make them with the tools above, or bring your own:
 - Build output (`build/`, `.pio/`, `managed_components/`) and all `.bin` images. Build them from source.
 - Toolchains: ESP-IDF, PlatformIO packages, the Python venv, the MicroPython clone.
 - Flash dumps and backups. They contain Wi-Fi passwords and other settings.
-- `data/`: the Wikipedia dump and the Wiki packs made from it (~1 GB), OSM extracts, test ROMs.
+- `data/`: the Wikipedia dump and the Wiki packs made from it (~1 GB), OSM extracts, test ROMs, Academy's
+  Wikibooks sources (~11 GB). The packs made from them are already on the deck's SD card: see NOT-IN-GIT.md.
 - Game ROMs, saves, and anything drawn from a ROM (for example the Pokémon Crystal map pictures).
   `mkmaps.py` makes those from your own copy.
 - Other people's projects kept for reference (NucleoOS: https://github.com/indecenti/NucleoOs).

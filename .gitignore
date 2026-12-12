@@ -105,3 +105,7 @@ release/
 *.STL
 /hardware/
 /apps/tinydeck-academy/tools/host/ui
+/apps/tinydeck-pinball/tools/host/crossing
+/apps/tinydeck-pinball/tools/host/deck
+/apps/tinydeck-rollaway/tools/host/dbg
+/apps/tinydeck-rollaway/tools/host/preview
