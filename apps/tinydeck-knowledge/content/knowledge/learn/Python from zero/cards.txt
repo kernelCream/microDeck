@@ -1,0 +1,18 @@
+# Python from zero
+Make a variable n equal to 5 :: n = 5
+7 // 2 :: 3 (whole-number division)
+7 % 2 :: 1 (the remainder)
+2 ** 3 :: 8
+Text with a value inside it :: an f-string: f"{name} is here"
+Turn the text "42" into a number :: int("42")
+Compare for equality :: == (one = sets a variable)
+range(3) gives :: 0, 1, 2
+Leave a loop early :: break
+Skip to the next turn of a loop :: continue
+Start a function :: def name(parameters):
+Give a value back from a function :: return
+The first item of a list a :: a[0]
+The last item of a list a :: a[-1]
+Add x to the end of a list a :: a.append(x)
+A value from a dict, or 0 if missing :: d.get(key, 0)
+How many items in a list :: len(a)

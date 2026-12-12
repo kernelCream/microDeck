@@ -1,0 +1,5 @@
+name = Python from zero
+subject = Programming
+level = beginner
+
+Write your first programs in Python, one of the easiest languages to start with. Each lesson has small examples to type into Python on any computer (or MicroPython on a microcontroller).

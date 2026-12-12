@@ -1,0 +1,27 @@
+# Welcome to MicroKnowledge
+
+Your offline research station. Everything here lives on the SD card: no internet needed.
+
+## Getting around
+
+- **Type anywhere on the home screen** to search everything at once: articles, guides, lessons, notes and decks.
+- `;` `.` move, Enter opens, and the back-tick key (top left) goes back.
+- **Tab** is always the menu: contents, actions, new things.
+- Hold **G0** for two seconds to go back to TinyDeck Home.
+
+## Reading
+
+The page shows up here on the big screen. On the Cardputer, `;` `.` scroll it, `[` `]` turn a page, and `,` `/` pick a link: Enter follows it. You can also tap links here, and drag to scroll.
+
+## Notes like this one
+
+- Write in Markdown: `#` headings, `-` lists, `**bold**`, `*italic*`.
+- [ ] Try a to-do: Ctrl Enter ticks it.
+- Link to anything with double brackets: [[Photosynthesis]], [[Ohm's law and power]] or [[Greetings]]. Tap one, or put the cursor in it and press Ctrl L.
+
+## Cards in a note
+
+Any line written as *question :: answer* becomes a flash card: Tab, then *Study this note's cards*.
+
+What does MicroKnowledge need to work? :: nothing but its SD card
+Which key opens the menu? :: Tab

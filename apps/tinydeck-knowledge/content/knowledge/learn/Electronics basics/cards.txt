@@ -1,0 +1,18 @@
+# Electronics basics
+Ohm's law :: V = I × R
+The unit of resistance :: the ohm (Ω)
+Current through 1 kΩ across 5 V :: 5 mA
+Resistances in series :: add up: R1 + R2
+Two equal resistors in parallel :: half the value of one
+The voltage-divider output :: Vin × R2 / (R1 + R2)
+Which end of a diode has the band? :: the cathode
+A silicon diode's forward voltage :: about 0.7 V
+The longer leg of an LED :: the anode (+)
+The resistor for a red LED at 10 mA from 5 V :: about 300 Ω (use 330 Ω)
+What does 104 mean on a ceramic capacitor? :: 100 nF
+The RC time constant :: τ = R × C
+Which capacitors are polarised? :: electrolytic ones (stripe = negative)
+NPN transistor legs :: collector, base, emitter
+MOSFET legs :: gate, drain, source
+Why a diode across a relay coil? :: to absorb the spike when it switches off
+Power from voltage and current :: P = V × I

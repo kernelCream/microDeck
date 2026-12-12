@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+# LovyanGFX comes from TinyDeck Home (the same copy every IDF app here builds with)
+set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_LIST_DIR}/../../../home/tinydeck-home/cardputer/components/LovyanGFX)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(microai)

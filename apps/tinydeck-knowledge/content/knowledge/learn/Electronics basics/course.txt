@@ -1,0 +1,5 @@
+name = Electronics basics
+subject = Electronics
+level = beginner
+
+Five short lessons from what a volt is to switching a motor with a transistor. Keep a battery, a few resistors and an LED nearby if you can: everything here can be tried on a breadboard.

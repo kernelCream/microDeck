@@ -1,0 +1,5 @@
+name = Spanish for travellers
+subject = Languages
+level = beginner
+
+The Spanish you need on the road: greetings, numbers, finding your way and eating out. Say every example out loud; the flash cards keep the words fresh.

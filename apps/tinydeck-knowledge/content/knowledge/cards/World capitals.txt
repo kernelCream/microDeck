@@ -1,0 +1,41 @@
+# World capitals
+Australia :: Canberra
+Brazil :: Brasília
+Canada :: Ottawa
+Chile :: Santiago
+China :: Beijing
+Egypt :: Cairo
+Ethiopia :: Addis Ababa
+France :: Paris
+Germany :: Berlin
+India :: New Delhi
+Indonesia :: Jakarta
+Iran :: Tehran
+Italy :: Rome
+Japan :: Tokyo
+Kenya :: Nairobi
+Mexico :: Mexico City
+Morocco :: Rabat
+New Zealand :: Wellington
+Nigeria :: Abuja
+Norway :: Oslo
+Pakistan :: Islamabad
+Peru :: Lima
+Poland :: Warsaw
+Portugal :: Lisbon
+Saudi Arabia :: Riyadh
+South Africa :: Pretoria (executive), Cape Town, Bloemfontein
+South Korea :: Seoul
+Spain :: Madrid
+Sweden :: Stockholm
+Switzerland :: Bern
+Thailand :: Bangkok
+Turkey :: Ankara
+Ukraine :: Kyiv
+United Kingdom :: London
+United States :: Washington, D.C.
+Vietnam :: Hanoi
+Argentina :: Buenos Aires
+Colombia :: Bogotá
+Philippines :: Manila
+Bangladesh :: Dhaka

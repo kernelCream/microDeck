@@ -1,0 +1,5 @@
+name = Maths essentials
+subject = Mathematics
+level = refresher
+
+The maths you use every day, refreshed: fractions and percentages, a little algebra, and measuring shapes. Each lesson ends with a few questions; the answers are in italics.

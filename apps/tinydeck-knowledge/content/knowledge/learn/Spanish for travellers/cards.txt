@@ -1,0 +1,29 @@
+# Spanish for travellers
+Hello :: Hola
+Good morning :: Buenos días
+Good evening :: Buenas noches
+Please :: Por favor
+Thank you :: Gracias
+You're welcome :: De nada
+Excuse me :: Perdón / Disculpe
+My name is… :: Me llamo…
+Nice to meet you :: Mucho gusto
+How much does it cost? :: ¿Cuánto cuesta?
+The bill, please :: La cuenta, por favor
+Where is…? :: ¿Dónde está…?
+on the right :: a la derecha
+on the left :: a la izquierda
+straight on :: todo recto
+the toilet :: el baño
+the pharmacy :: la farmacia
+I need a doctor :: Necesito un médico
+Help! :: ¡Ayuda!
+I don't understand :: No entiendo
+water :: el agua
+bread :: el pan
+chicken :: el pollo
+fish :: el pescado
+15 :: quince
+20 :: veinte
+50 :: cincuenta
+100 :: cien

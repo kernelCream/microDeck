@@ -1,0 +1,24 @@
+# Linux commands
+Where am I? :: pwd
+List everything here, with details :: ls -la
+Go up one folder :: cd ..
+Copy a folder and all in it :: cp -r src dst
+Move or rename :: mv old new
+Make nested folders :: mkdir -p a/b/c
+Page through a file :: less file
+Follow a growing log :: tail -f file
+Find files by name :: find . -name "*.txt"
+Search inside files :: grep -rn "word" .
+Count lines :: wc -l file
+Free space on each disk :: df -h
+How big is each thing here :: du -sh *
+Running programs :: ps aux  (or top / htop)
+Stop program 1234 :: kill 1234
+Make a script runnable :: chmod +x script.sh
+Owner rw, others read :: chmod 644 file
+Pack a folder into .tar.gz :: tar czf out.tar.gz dir
+Unpack a .tar.gz :: tar xzf file.tar.gz
+Your network addresses :: ip addr
+What is listening on which port :: ss -tulpn
+Run one command as root :: sudo command
+Search your command history :: Ctrl R
