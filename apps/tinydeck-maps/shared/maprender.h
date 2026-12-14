@@ -27,6 +27,26 @@ using raster::P;
 // one label buffer for everyone (labels are drawn one at a time)
 inline mtext::Label *new_label() { static mtext::Label l; return &l; }
 
+// a trail's or a camp's marker centred at (x, y): a green disc with two peaks, an orange one with a tent
+inline void trail_marker(raster::Frame &f, float x, float y, uint8_t cls, float k = 1)
+{
+    using raster::P;
+    uint8_t bg = cls == P_CAMP ? mstyle::C_CAMP : mstyle::C_TRAIL_MARK, fg = mstyle::C_MARK_EDGE;
+    raster::disc(f, x, y, 8.4f * k, fg);
+    raster::disc(f, x, y, 7.0f * k, bg);
+    if (cls == P_CAMP) {
+        P t[3] = {{x - 4.8f * k, y + 3.6f * k}, {x + 4.8f * k, y + 3.6f * k}, {x, y - 4.4f * k}};
+        raster::fill_convex(f, t, 3, fg);
+        P d[3] = {{x - 1.6f * k, y + 3.6f * k}, {x + 1.6f * k, y + 3.6f * k}, {x, y - 0.2f * k}};
+        raster::fill_convex(f, d, 3, bg);
+    } else {
+        P a[3] = {{x - 5.4f * k, y + 3.6f * k}, {x + 1.8f * k, y + 3.6f * k}, {x - 1.8f * k, y - 4.0f * k}};
+        P b[3] = {{x - 0.4f * k, y + 3.6f * k}, {x + 5.4f * k, y + 3.6f * k}, {x + 2.5f * k, y - 1.4f * k}};
+        raster::fill_convex(f, a, 3, fg);
+        raster::fill_convex(f, b, 3, fg);
+    }
+}
+
 struct Pack {
     Header hdr;
     Level lv[MAX_LEVELS];
@@ -76,6 +96,7 @@ public:
     bool labels = true;
     bool buildings = true;
     float label_scale = 1;    // the overview draws fewer labels
+    bool markers = true;      // trails' and camps' markers (the overview leaves them out)
     // corners kept clear of labels (the scale, the credit): width x height, bottom left and bottom right
     int clear_bl_w = 0, clear_bl_h = 0, clear_br_w = 0, clear_br_h = 0;
 
@@ -83,6 +104,22 @@ public:
     Need need[16];
     int nneed = 0;
     int level = 0;
+    // after render(): the trail and camp markers drawn (to tap)
+    struct Mark { int16_t x, y; uint8_t cls; uint32_t id; };
+    static const int MAXM = 32;
+    Mark marks[MAXM];
+    int nmarks = 0;
+    // the marker nearest (x, y) within r px: its index in marks, or -1
+    int mark_at(float x, float y, float r) const
+    {
+        int best = -1;
+        float bd = r * r;
+        for (int i = 0; i < nmarks; i++) {
+            float dx = marks[i].x - x, dy = marks[i].y - y, d = dx * dx + dy * dy;
+            if (d < bd) bd = d, best = i;
+        }
+        return best;
+    }
 
     void render(uint8_t *px, int w, int h, const View &v, const Pack &pk, Source &src)
     {
@@ -92,6 +129,7 @@ public:
         nneed = 0;
         ncand = 0;
         nplaced = 0;
+        nmarks = 0;
         if (!pk.ok) return;
         z = v.z;
         ppu = ppu_of(v.z);
@@ -309,6 +347,11 @@ private:
         const mstyle::LineStyle &st = mstyle::line(f.cls);
         float w = mstyle::width(st, z);
         if (w <= 0) return;
+        if (f.cls == L_TRAIL) {   // dashes, on a soft light line closer in
+            if (pass == 1 && z >= 13.5f) stroke(f, w + 2.4f, st.casing);
+            else if (pass == 2) dashed(f, w, st.fill);
+            return;
+        }
         bool bridge = (f.fl & FL_BRIDGE) && is_road(f.cls) && z >= 15.5f;   // further out, a bridge is just road
         bool tunnel = (f.fl & FL_TUNNEL) && is_road(f.cls);
         bool water = f.cls == L_RIVER || f.cls == L_STREAM;
@@ -351,6 +394,37 @@ private:
             a = b;
         }
     }
+    // the line in dashes; the pattern carries on round the bends
+    void dashed(const Feature &f, float w, uint8_t c)
+    {
+        Points p(f.body, f.end);
+        int n = (int)p.count();
+        float on = w * 2.4f + 3.5f, period = on + w * 1.4f + 2.5f, phase = 0;
+        bool round = w >= 2.4f;
+        P a = {0, 0};
+        for (int i = 0; i < n; i++) {
+            p.next();
+            P b;
+            scr(p.x, p.y, &b.x, &b.y);
+            if (i) {
+                float dx = b.x - a.x, dy = b.y - a.y, len = sqrtf(dx * dx + dy * dy);
+                bool off = raster::fmx(a.x, b.x) < fr.cx0 - w || raster::fmn(a.x, b.x) > fr.cx1 + w || raster::fmx(a.y, b.y) < fr.cy0 - w ||
+                           raster::fmn(a.y, b.y) > fr.cy1 + w;
+                if (off || len < 0.01f) phase = fmodf(phase + len, period);   // (kept within one period: floats stay exact)
+                else
+                    for (float t = 0; t < len;) {
+                        float step = phase < on ? on - phase : period - phase;
+                        float e = t + (step > 0.05f ? step : 0.05f);
+                        if (e > len) e = len;
+                        if (phase < on) raster::segment(fr, {a.x + dx * t / len, a.y + dy * t / len}, {a.x + dx * e / len, a.y + dy * e / len}, w, c, round);
+                        phase += e - t;
+                        if (phase >= period) phase -= period;
+                        t = e;
+                    }
+            }
+            a = b;
+        }
+    }
 
     // ------------------------------------------------------------ labels
     struct Cand {
@@ -359,6 +433,7 @@ private:
         const char *s;
         uint8_t n;
         float x, y, ang, room;  // room: the straight length available (lines)
+        uint32_t id;            // a trail's or camp's number
     };
     static const int MAXC = 200, MAXP = 64;
     Cand cand[MAXC];
@@ -379,6 +454,8 @@ private:
             case P_STATION: return zz >= 14.5f;
             case P_PARK: case P_WATER: case P_CAMPUS: return true;   // the tool put it in tiles where it is big enough
             case P_POI: return zz >= (rank <= 8 ? 15.2f : rank <= 11 ? 16.2f : 17.2f);
+            case P_TRAIL: return markers && zz >= (rank <= 4 ? 12 : rank <= 6 ? 13 : 14);   // tools/mkmap.py marker_zoom
+            case P_CAMP: return markers && zz >= 12;
             default: return false;
         }
     }
@@ -402,8 +479,9 @@ private:
                 scr(p.x, p.y, &sx, &sy);
                 if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1) continue;   // its own tile places it
                 if (sx < -40 || sy < -10 || sx > fr.w + 40 || sy > fr.h + 10) continue;
-                float pri = rank + (f.cls == P_POI ? 3.0f : 0) + (f.cls == P_CITY ? -2.0f : 0);
-                cand[ncand++] = {pri, f.cls, 0, s, (uint8_t)len, sx, sy, 0, 0};
+                bool mark = f.cls == P_TRAIL || f.cls == P_CAMP;
+                float pri = rank + (f.cls == P_POI ? 3.0f : 0) + (f.cls == P_CITY ? -2.0f : 0) + (mark ? -3.0f : 0);
+                cand[ncand++] = {pri, f.cls, 0, s, (uint8_t)len, sx, sy, 0, 0, mark ? varint(p.p, p.end) : 0};
             } else if (is_line(f.cls)) {
                 if (z < mstyle::road_label_zoom(f.cls) || f.cls == L_RAIL || f.cls == L_SUBWAY) continue;
                 // the longest straight run on screen (and in this tile)
@@ -427,9 +505,9 @@ private:
                 float ang = atan2f(by1 - by0, bx1 - bx0);
                 if (ang > (float)MAP_PI / 2) ang -= (float)MAP_PI;
                 if (ang < -(float)MAP_PI / 2) ang += (float)MAP_PI;
-                static const float PRI[] = {14, 6, 99, 13, 12, 10, 99, 99, 8.5f, 7, 5, 99, 2, 1};
-                float pri = f.cls >= L_STREAM && f.cls <= L_MOTORWAY ? PRI[f.cls - L_STREAM] : 99;
-                cand[ncand++] = {pri, f.cls, 1, s, (uint8_t)len, (bx0 + bx1) * 0.5f, (by0 + by1) * 0.5f, ang, sqrtf(best)};
+                static const float PRI[] = {14, 6, 99, 13, 12, 10, 99, 99, 8.5f, 7, 5, 99, 2, 1, 9};
+                float pri = f.cls >= L_STREAM && f.cls <= L_TRAIL ? PRI[f.cls - L_STREAM] : 99;
+                cand[ncand++] = {pri, f.cls, 1, s, (uint8_t)len, (bx0 + bx1) * 0.5f, (by0 + by1) * 0.5f, ang, sqrtf(best), 0};
             }
         }
     }
@@ -461,6 +539,7 @@ private:
         int limit = nplaced + (int)((MAXP - 2) * label_scale);
         for (int i = 0; i < ncand && nplaced < limit; i++) {
             const Cand &c = cand[i];
+            if (c.cls == P_TRAIL || c.cls == P_CAMP) { place_marker(c); continue; }
             int font = mtext::S, track = 0;
             bool upper = false, dot = false;
             uint8_t ramp = mstyle::R_POI, dotc = mstyle::C_POI_DOT;
@@ -474,6 +553,7 @@ private:
                 case P_WATER: case L_RIVER: case L_STREAM: ramp = mstyle::R_WATER; break;
                 case P_CAMPUS: ramp = mstyle::R_POI; break;
                 case P_POI: ramp = mstyle::R_POI, dot = true; break;
+                case L_TRAIL: ramp = mstyle::R_PARK; break;
                 case L_MOTORWAY: case L_TRUNK: font = mtext::SB, ramp = mstyle::R_MOTOR; break;
                 default: ramp = mstyle::R_ROAD; break;
             }
@@ -506,6 +586,26 @@ private:
                 add(x0, y0, x1, y1, c);
             }
         }
+    }
+    // a trail's or camp's marker (unless another is on that spot), then its name beside it if there's room
+    void place_marker(const Cand &c)
+    {
+        if (c.x < 8 || c.y < 8 || c.x > fr.w - 8 || c.y > fr.h - 8) return;
+        for (int i = 0; i < nmarks; i++)
+            if (fabsf(marks[i].x - c.x) < 15 && fabsf(marks[i].y - c.y) < 15) return;
+        trail_marker(fr, c.x, c.y, c.cls);
+        if (nmarks < MAXM) marks[nmarks++] = {(int16_t)c.x, (int16_t)c.y, c.cls, c.id};
+        add((int)c.x - 8, (int)c.y - 8, (int)c.x + 8, (int)c.y + 8, c);
+        if (z < 13.5f || !lab.make(c.s, c.n, mtext::S)) return;   // further out, the markers alone
+        float cx = c.x + 11 + lab.w * 0.5f;
+        int x0 = (int)(cx - lab.w * 0.5f), x1 = (int)(cx + lab.w * 0.5f), y0 = (int)(c.y - lab.h * 0.5f), y1 = (int)(c.y + lab.h * 0.5f);
+        if (x1 > fr.w - 1) {   // the other side
+            cx = c.x - 11 - lab.w * 0.5f;
+            x0 = (int)(cx - lab.w * 0.5f), x1 = (int)(cx + lab.w * 0.5f);
+        }
+        if (x0 < 1 || x1 > fr.w - 1 || y0 < 1 || y1 > fr.h - 1 || clash(x0, y0, x1, y1, c.s, c.n, c.x, c.y, 120)) return;
+        mtext::put(fr, lab, cx, c.y, 0, c.cls == P_CAMP ? mstyle::R_POI : mstyle::R_PARK);
+        add(x0, y0, x1, y1, c);
     }
     void add(int x0, int y0, int x1, int y1, const Cand &c)
     {

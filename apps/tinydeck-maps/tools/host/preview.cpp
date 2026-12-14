@@ -4,6 +4,7 @@
 //   ./build.sh && ./build/preview <pack dir> <map|search|cities|empty|nosd|night>
 #include "cpui.h"
 #include "mapui.h"
+#include "hike.h"
 #include "tilecache.h"
 #include "../../cardputer/main/pack.h"
 #include <stdio.h>
@@ -33,6 +34,68 @@ int main(int argc, char **argv)
     merc(33.7845, -84.3730, &v.cx, &v.cy);   // Piedmont Park
     v.z = 15.5f;
     if (scene == "map" || scene == "night") merc(33.7700, -84.3870, &v.cx, &v.cy);
+    // trails: the ones near the view (argv[3]: part of the one to pick's name)
+    bool tlist = scene == "tlist" || scene == "camps" || scene == "tpage2";
+    bool tscene = tlist || scene == "trails" || scene == "camps" || scene == "tcard" || scene == "tcardx" ||
+                  scene == "camp" || scene == "hike" || scene == "stats" || scene == "done" || scene == "offtrail";
+    mtrails::File tf;
+    static uint32_t pts[mtrails::MAX_PTS * 2];
+    int npts = 0;
+    static mapui::TrailCard tc;
+    static mapui::List tl;
+    static hike::Track track;
+    static hike::Hike hk;
+    MlHike mh = {};
+    if (tscene && tf.open(argv[1])) {
+        bool camps = scene == "camps" || scene == "camp";
+        static uint32_t ids[240];
+        static float dm[240];
+        int n = tf.nearest(v.cx, v.cy, camps, ids, dm, 240), pick = 0;
+        int first = scene == "tpage2" && n > mapui::T_PAGE ? mapui::T_PAGE : 0, end = n < first + mapui::T_PAGE ? n : first + mapui::T_PAGE;
+        tl.kind = LK_TRAILS, tl.flags = LF_BACK | (camps ? LF_CAMPS : 0) | (end < n ? LF_MORE : 0);
+        tl.first = (uint8_t)first, tl.n = (uint8_t)(end - first), tl.sel = (uint8_t)(first + 1);
+        snprintf(tl.header, sizeof tl.header, n > mapui::T_PAGE ? "near the map \x95 %d-%d" : "near the map", first + 1, end);
+        printf("%d %s near here\n", n, camps ? "camps" : "trails");
+        for (int i = 0; i < n; i++) {
+            mtrails::Info in;
+            if (!tf.info(ids[i], in)) continue;
+            if (argc > 3 && !pick && strstr(in.name, argv[3])) pick = i;
+            if (i < first || i >= end) continue;
+            snprintf(tl.name[i - first], sizeof tl.name[i - first], "%s", in.name);
+            mapui::row_detail(tl.detail[i - first], sizeof tl.detail[i - first], in, dm[i], pk.hdr.units);
+        }
+        mtrails::Info in;
+        if (n && tf.info(ids[pick], in, pts, mtrails::MAX_PTS, &npts)) {
+            static uint8_t m[ML_MAX];
+            int k = hike::trail_to_link(m, sizeof m, in, dm[pick], TS_FIT);
+            mapui::trail_unpack(tc, m, k);
+            tc.expanded = scene == "tcardx";
+            printf("trail %u: %s, %d points, %u m\n", in.id, in.name, npts, in.e.len_m);
+            if (scene != "trails" && !tlist)
+                mapui::fit_track(pts, npts, 320, 240, scene == "tcard" || scene == "camp" ? 0 : 62, scene == "tcard" || scene == "camp" ? mapui::CARD_Y : 240, &v.cx, &v.cy, &v.z);
+        }
+        if (scene == "hike" || scene == "stats" || scene == "done" || scene == "offtrail") {   // a walk most of the way along it
+            track.n = npts;
+            memcpy(track.pt, pts, npts * 8);
+            track.measure();
+            hk.begin(in.id, track, 4.0f, true, 0);
+            float stop = scene == "done" ? track.total + 1 : track.total * 0.46f;
+            uint32_t t = 0;
+            for (float d = 0; d < stop; d += 1.3f, t += 1000) {
+                int i = 0;
+                while (i + 2 < track.n && track.cum[i + 1] < d) i++;
+                float l = track.cum[i + 1] - track.cum[i], u = l > 0 ? (d - track.cum[i]) / l : 0;
+                u = u > 1 ? 1 : u;
+                double x = track.pt[i * 2] + u * ((double)track.pt[i * 2 + 2] - track.pt[i * 2]);
+                double y = track.pt[i * 2 + 1] + u * ((double)track.pt[i * 2 + 3] - track.pt[i * 2 + 1]);
+                if (scene == "offtrail" && d > stop - 120) y -= 90 / track.m;   // wandered off
+                hk.fix(t, (uint32_t)x, (uint32_t)y, 5, 4.7f, true, 290 + 25 * sinf(d / 300));
+            }
+            hk.to_link(mh, in.name, in.e.flags & mtrails::TF_LOOP, 14 * 3600 + 7 * 60);
+            printf("hike: %.0f of %.0f m, walked %.0f m, %u s, up %.0f m, state %d\n", hk.along, hk.total(), hk.walked, mh.elapsed_s, hk.up, mh.state);
+            if (scene != "done") v.cx = track.pt[hk.seg * 2], v.cy = track.pt[hk.seg * 2 + 1], v.z = 15.5f;
+        }
+    }
     static Renderer cyd;
     cyd.night = night;
     static uint8_t cfb[320 * 240];
@@ -42,6 +105,22 @@ int main(int argc, char **argv)
     bool pin = scene == "search";
     if (pin) mrender::pin(cyd.fr, 160, 120);
     attribution(cyd.fr);
+    if (tscene) {
+        bool hiking = mh.state == HK_ON;
+        if (scene == "tcard" || scene == "hike" || scene == "offtrail" || scene == "tcardx") mapui::draw_track(cyd.fr, cyd, pts, npts, hiking, mh.seg, mh.frac / 255.0f);
+        if (scene == "hike" || scene == "offtrail") {
+            float mx, my;
+            cyd.to_screen(v.cx, v.cy, &mx, &my);
+            raster::disc(cyd.fr, mx, my, 8.6f, mstyle::C_ME_EDGE), raster::disc(cyd.fr, mx, my, 6.4f, mstyle::C_ME);
+        }
+        if (!tlist && scene != "stats" && scene != "done" && !tc.expanded)
+            mapui::draw_controls(cyd.fr, night, false, -1, true, hiking, hiking);
+        if (scene == "trails") printf("%d markers on the map\n", cyd.nmarks);
+        if (tlist) mapui::draw_list(cyd.fr, tl, scene == "tpage2" ? 0 : mapui::list_max_scroll(tl, 240), scene == "tpage2" ? -7 : 1);
+        if (scene == "tcard" || scene == "tcardx" || scene == "camp") mapui::draw_trail_card(cyd.fr, tc, pk.hdr.units, HK_OFF, 0, -1);
+        if (scene == "hike" || scene == "offtrail") mapui::draw_hud(cyd.fr, mh, pk.hdr.units, false);
+        if (scene == "stats" || scene == "done") mapui::draw_stats(cyd.fr, mh, pk.hdr.units, -1, false);
+    }
     // the touch controls and lists (the CYD-S3)
     if (scene == "touch" || scene == "touchnight" || scene == "tcities" || scene == "tsearch") {
         mrender::pin(cyd.fr, 200, 150);
@@ -109,6 +188,17 @@ int main(int argc, char **argv)
         st.mode = cpui::NOSD;
     } else if (scene == "hints") {
         st.hints = true;
+    }
+    static mtrails::Info tinfo;
+    if (tscene) {
+        st.tname = tl.name, st.tdetail = tl.detail, st.ntrails = tl.first + tl.n, st.tfirst = tl.first, st.tsel = tl.sel, st.camps = tl.flags & LF_CAMPS;
+        st.hike = &mh;
+        if (tlist) st.mode = cpui::TRAILS;
+        if (scene == "tcard" || scene == "tcardx" || scene == "camp") {
+            st.mode = cpui::TRAIL;
+            tf.info(tc.t.id, tinfo);
+            st.trail = &tinfo, st.trail_away = tc.t.away_m;
+        }
     }
     lgfx::LGFX_Sprite cp, band;
     cp.setColorDepth(16); cp.createSprite(240, 135);

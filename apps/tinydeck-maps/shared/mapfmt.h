@@ -3,6 +3,7 @@
 //   /maps/<City>/map.tdm     the vector tiles (this file's format)
 //   /maps/<City>/names.dat   the search records       /maps/<City>/words.idx   the word index (sorted)
 //   /maps/<City>/info.txt    name=, region=, center=, units=, built=  (for people; the chips read map.tdm)
+//   /maps/<City>/trails.dat  the trails and camps (shared/maptrails.h)
 //
 // Coordinates: Web Mercator, u32 world units (x: 0 at 180 W, y: 0 at the north edge, 2^32 across).
 // A tile at zoom t covers 2^(32-t) units, 4096 tile units across (so a unit is 2^(20-t) world units);
@@ -65,9 +66,11 @@ enum Cls : uint8_t {
     // lines
     L_STREAM = 32, L_RIVER, L_RUNWAY, L_PATH, L_SERVICE, L_MINOR, L_RAIL, L_SUBWAY, L_TERTIARY, L_SECONDARY,
     L_PRIMARY, L_LINK, L_TRUNK, L_MOTORWAY,
+    L_TRAIL,               // a trail (trails.dat has it): drawn dashed, over the paths
     L_LAST = 63,
     // points (labels)
     P_CITY = 64, P_TOWN, P_SUBURB, P_NEIGHBOURHOOD, P_AIRPORT, P_STATION, P_PARK, P_WATER, P_CAMPUS, P_POI,
+    P_TRAIL, P_CAMP,       // where a trail starts, a camp: a marker to tap; after the point, varint: its number in trails.dat
 };
 inline bool is_area(uint8_t c) { return c >= 1 && c <= A_LAST; }
 inline bool is_line(uint8_t c) { return c >= L_STREAM && c <= L_LAST; }
@@ -78,7 +81,7 @@ inline bool is_road(uint8_t c) { return c >= L_PATH && c <= L_MOTORWAY && c != L
 // names.dat: records, one after another:
 //   u8 kind, u8 importance, u8 zoom, u8 name length, u32 x, u32 y, u8 detail length, name, detail
 // words.idx: 20-byte entries sorted by key, then importance (highest first); every word of every name
-enum Kind : uint8_t { K_STREET, K_PLACE, K_PARK, K_WATER, K_POI, K_STATION, K_AIRPORT, K_CAMPUS };
+enum Kind : uint8_t { K_STREET, K_PLACE, K_PARK, K_WATER, K_POI, K_STATION, K_AIRPORT, K_CAMPUS, K_TRAIL, K_CAMP };   // trails, camps: at where they start
 struct Word {
     char key[10];          // the word: lower case, a-z 0-9, zero padded (longer words are cut)
     uint8_t importance;
