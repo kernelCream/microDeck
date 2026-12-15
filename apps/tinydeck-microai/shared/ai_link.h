@@ -25,7 +25,11 @@ enum : uint8_t {
     // CYD -> Cardputer
     AL_REQ = 0x40,        // say everything again (the CYD started, or missed a piece)
     AL_TOUCHED = 0x41,    // the screen was touched (wakes the Cardputer's screen)
+    AL_DO = 0x42,         // u8 AD_: a button on the CYD
 };
+enum : uint8_t { AD_NEW, AD_STOP, AD_AGAIN };   // a new chat, stop the answer, the last question again
+// The link runs at 5 Mbaud when the CYD is a CYD-S3 (TinyDeck Home says so: NVS "tdk"/"cydkind" = 2)
+#define AL_BAUD_S3 5000000
 #define AL_SCROLL_END 0x7FFF
 #define AL_SCROLL_TOP (-0x7FFF)
 

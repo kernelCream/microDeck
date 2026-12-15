@@ -142,18 +142,51 @@ struct View {
     AState st = {};
     bool linked = false;
     float t = 0;          // seconds, for the animations
+    bool follow = true;   // at the end, following the answer
+    int pressed = -1;     // the button under a finger (B_)
 };
 inline int max_scroll(const View &v) { int m = (v.lay ? v.lay->height : 0) - view_h(); return m > 0 ? m : 0; }
+
+// What can be tapped: New and Again in the header (Stop while an answer comes), and a round button that
+// goes back to the end when the conversation has been scrolled up. Laid out once, for drawing and touch.
+enum { B_NEW, B_AGAIN, B_STOP, B_END, B_COUNT };
+struct Box { int x, y, w, h; };
+inline bool box(const View &v, int b, Box *o)
+{
+    bool live = busy(v.st.phase);
+    switch (b) {
+        case B_STOP: if (!live) return false; *o = {W - 64, 0, 64, TOP}; return true;
+        case B_NEW: if (live || !v.nm) return false; *o = {W - 56, 0, 56, TOP}; return true;
+        case B_AGAIN: if (live || !v.nm) return false; *o = {W - 120, 0, 64, TOP}; return true;
+        case B_END: if (v.follow || max_scroll(v) <= 0) return false; *o = {W - 52, H - 52, 44, 44}; return true;
+    }
+    return false;
+}
+inline int hit(const View &v, int x, int y)
+{
+    for (int b = 0; b < B_COUNT; b++) {
+        Box o;
+        if (box(v, b, &o) && x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h) return b;
+    }
+    return -1;
+}
 
 inline void header(Gfx &g, const View &v)
 {
     char b[48];
     text(g, MX, 7, "MicroAI", afont::SMALL_B, th::DIM);
     int x = MX + afont::width(afont::SMALL_B, "MicroAI", 7) + 8;
-    fit(b, sizeof b, v.st.model, afont::SMALL, 130);
+    fit(b, sizeof b, v.st.model, afont::SMALL, 96);
     text(g, x, 7, b, afont::SMALL, th::FAINT);
-    // right: what is happening, the clock
+    // right: the buttons, then what is happening and the clock
     int rx = W - MX;
+    static const char *const NAMES[B_COUNT] = {"New", "Again", "Stop", ""};
+    for (int k = B_NEW; k <= B_STOP; k++) {
+        Box o;
+        if (!box(v, k, &o)) continue;
+        text(g, o.x + o.w / 2, 7, NAMES[k], afont::SMALL_B, v.pressed == k ? th::TEXT : th::DIM, CENTER);
+        if (o.x - 8 < rx) rx = o.x - 8;
+    }
     if (v.st.now) {
         fmt_hm(v.st.now, b, sizeof b);
         text(g, rx, 7, b, afont::SMALL_B, th::DIM, RIGHT);
@@ -161,8 +194,19 @@ inline void header(Gfx &g, const View &v)
     }
     const char *w = !v.linked ? "Cardputer?" : v.st.phase == AP_ERROR ? "Error" : phase_word(v.st.phase);
     uint16_t c = v.st.phase == AP_ERROR || !v.linked ? th::BAD : v.st.phase == AP_OFFLINE ? th::WARN : th::FAINT;
-    text(g, rx, 7, w, afont::SMALL, c, RIGHT);
+    if (!busy(v.st.phase) || v.nm == 0) text(g, rx, 7, w, afont::SMALL, c, RIGHT);   // (busy: Stop says it)
     g.fill(0, TOP - 4, W, 1, th::c565(30, 30, 33));
+}
+
+// back to the end: a round button with a chevron, over the conversation
+inline void end_button(Gfx &g, const View &v)
+{
+    Box o;
+    if (!box(v, B_END, &o)) return;
+    int cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+    g.scircle(cx, cy, 18, v.pressed == B_END ? th::c565(80, 80, 86) : th::c565(52, 52, 56));
+    g.wline(cx - 7, cy - 3, cx, cy + 4, 2.4f, th::TEXT);
+    g.wline(cx, cy + 4, cx + 7, cy - 3, 2.4f, th::TEXT);
 }
 
 inline void draw(Gfx &g, const View &v)
@@ -189,6 +233,7 @@ inline void draw(Gfx &g, const View &v)
     // a line of trouble at the foot (an error stays in the conversation too)
     g.fill(0, 0, W, TOP - 4, th::BG);   // the conversation slides under the header
     header(g, v);
+    end_button(g, v);
 }
 }  // namespace cyd
 

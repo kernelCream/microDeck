@@ -66,6 +66,7 @@ static uint32_t ms() { return hw::millis(); }
 // ---------------------------------------------------------------- the link
 static SemaphoreHandle_t s_tx;
 static volatile bool s_req = true, s_touched;
+static volatile int s_do = -1;   // a button on the CYD (AD_), for the main loop
 static void send(uint8_t type, const void *p, int n)
 {
     static uint8_t buf[AL_MAX + 8];
@@ -88,15 +89,25 @@ static void rx_task(void *)
             if (!al_feed(&ps, rx[i], &type, &p, &len)) continue;
             if (type == AL_REQ) s_req = true;
             else if (type == AL_TOUCHED) s_touched = true;
+            else if (type == AL_DO && len >= 1) s_do = p[0];
         }
     }
+}
+
+// the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud
+static int link_baud()
+{
+    nvs_handle_t h;
+    uint8_t k = 0;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &k); nvs_close(h); }
+    return k == 2 ? AL_BAUD_S3 : AL_BAUD;
 }
 
 static void link_start()
 {
     s_tx = xSemaphoreCreateMutex();
     uart_config_t c = {};
-    c.baud_rate = AL_BAUD;
+    c.baud_rate = link_baud();
     c.data_bits = UART_DATA_8_BITS;
     c.parity = UART_PARITY_DISABLE;
     c.stop_bits = UART_STOP_BITS_1;
@@ -402,6 +413,29 @@ static void scroll_by(int cp_px, int cyd_px)
     s_cyd_scroll_cmd = (int16_t)(s_cyd_scroll_cmd + cyd_px);
 }
 
+// the last question, again (Ctrl R, or Again on the CYD)
+static void ask_last_again()
+{
+    if (s_req_live) return;
+    int k = (int)s_msgs.size() - 1;
+    while (k >= 0 && s_msgs[k].role != AR_USER) k--;
+    if (k < 0) return;
+    s_msgs.resize(k + 1);
+    s_rev++;
+    if (!net::online()) { set_status(net::status(), true); return; }
+    s_follow = true;
+    s_cyd_scroll_cmd = AL_SCROLL_END;
+    ask();
+}
+
+// a button on the CYD
+static void touch_do(int what)
+{
+    if (what == AD_NEW) { if (s_req_live) ai::cancel(); new_chat(); s_mode = CHAT; }
+    else if (what == AD_STOP) { if (s_req_live) ai::cancel(); }
+    else if (what == AD_AGAIN) ask_last_again();
+}
+
 static void chat_key(const Event &e)
 {
     bool plain_grave = e.key == K_GRAVE && !e.shift && !e.fn && !e.ctrl;
@@ -420,19 +454,7 @@ static void chat_key(const Event &e)
         if (e.nav != N_OK && e.nav != N_BACK) return;
     }
     if (e.ctrl && e.key == K_N) { new_chat(); return; }
-    if (e.ctrl && e.key == K_R) {   // the last question, again
-        if (s_req_live) return;
-        int k = (int)s_msgs.size() - 1;
-        while (k >= 0 && s_msgs[k].role != AR_USER) k--;
-        if (k < 0) return;
-        s_msgs.resize(k + 1);
-        s_rev++;
-        if (!net::online()) { set_status(net::status(), true); return; }
-        s_follow = true;
-        s_cyd_scroll_cmd = AL_SCROLL_END;
-        ask();
-        return;
-    }
+    if (e.ctrl && e.key == K_R) { ask_last_again(); return; }
     switch (e.key) {
         case K_TAB: s_mode = SETTINGS; s_sel = 0; s_top = 0; return;
         case K_ENTER:
@@ -583,6 +605,12 @@ static void main_task(void *)
             }
         }
         if (s_touched) { s_touched = false; s_last_key = now; if (s_dim) { s_dim = false; lcd::brightness(BRIGHT); } }
+        if (s_do >= 0) {
+            int d = s_do;
+            s_do = -1;
+            s_last_key = now;
+            touch_do(d);
+        }
         // the request ended
         if (s_req_live && !ai::busy()) finish();
         if (!s_req_live && !s_status_err && net::phase() != AP_READY) set_status(net::status(), false);

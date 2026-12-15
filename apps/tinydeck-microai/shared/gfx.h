@@ -91,6 +91,15 @@ struct Gfx {
 // counts frames (each Screen::render call), so drawing code can tell a size that holds from one that animates
 inline uint32_t &gfx_frame() { static uint32_t f = 0; return f; }
 
+// A whole frame's own way to the panel (the CYD-S3: turned and in step with the refresh, so nothing is shown
+// half old, half new). Returns false to leave it to the usual push. Unset everywhere else.
+typedef bool (*GfxFramePusher)(LGFX_Device *dev, const void *px, int w, int h);
+inline GfxFramePusher &gfx_frame_pusher()
+{
+    static GfxFramePusher f = nullptr;
+    return f;
+}
+
 static inline int text_w(LGFX_Sprite *s, const char *t, const IFont *f)
 {
     s->setFont(f);
@@ -143,7 +152,8 @@ public:
             if (!force && b < MAXB && _hash[b] == hv) continue;
             if (b < MAXB) _hash[b] = hv;
             if (lock) lock();
-            if (bh == _band) _spr.pushSprite(_dev, 0, by);
+            if (bh == _h && gfx_frame_pusher() && gfx_frame_pusher()(_dev, _spr.getBuffer(), _w, bh)) {}
+            else if (bh == _band) _spr.pushSprite(_dev, 0, by);
             else _dev->pushImage(0, by, _w, bh, (const lgfx::swap565_t *)_spr.getBuffer());
             if (unlock) unlock();
             sent++;
