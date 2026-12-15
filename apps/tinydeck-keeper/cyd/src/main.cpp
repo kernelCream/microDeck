@@ -1,6 +1,9 @@
 // TinyDeck Keeper, the CYD side (ESP32-2432S028): the view. The Cardputer runs the game and sends the
 // view's state 20 times a second over P1 (2 Mbaud); until one is heard from, a demo runs: the day
 // passes, the lamp lights at dusk, the weather turns. Tap the screen: the next view; drag: look around.
+// -DCYD_S3, the CYD-S3: the state 40 times a second at 5 Mbaud (the link on IO43/44 either way round),
+// capacitive touch, and each frame drawn whole into PSRAM and sent turned, in step with the panel's
+// refresh, while the next is drawn (no seam as the view turns).
 #include "tdk_return_cyd.h"
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -13,6 +16,15 @@ extern uint32_t g_skyus;
 #define DISPLAY_HZ 80000000   // tried at start-up and checked by reading back; 40 MHz if it fails
 #endif
 
+#ifdef CYD_S3
+#include "cyd_s3_board.h"
+class LGFX : public cyds3::Device {
+public:
+    LGFX() : cyds3::Device(DISPLAY_HZ) {}
+};
+static cyds3::Link s3link;      // the link's two pins, whichever way round they are
+static cyds3::Pusher pusher;    // the frames, sent turned and in step
+#else
 class LGFX : public lgfx::LGFX_Device {
     lgfx::Panel_ILI9341 panel;
     lgfx::Bus_SPI bus;
@@ -63,6 +75,7 @@ public:
         bus.init();
     }
 };
+#endif
 static LGFX tft;
 static uint32_t displayHz = DISPLAY_HZ;
 static const char *displayCheckLog80 = "-", *displayCheckLog40 = "-";
@@ -122,6 +135,12 @@ static int xpt(uint8_t cmd)
 }
 static bool touchXY(int *x, int *y)
 {
+#ifdef CYD_S3
+    cyds3::Touch t = cyds3::read_touch(tft);
+    if (!t.n) return false;
+    *x = t.x[0], *y = t.y[0];
+    return true;
+#endif
     static uint32_t lastDown;
     static int px, py;
     int z1 = xpt(0xB0), z2 = xpt(0xC0);
@@ -192,6 +211,9 @@ static void pollLink()
         uint8_t c = (uint8_t)Serial.read();
         tdk_home_feed(c);
         if (!kp_feed(&ps, c, &type, &p, &len)) continue;
+#ifdef CYD_S3
+        s3link.heard();
+#endif
         if (type == KP_STATE && len >= (int)sizeof(kp_state_t)) {
             memcpy(&L, p, sizeof L);
             L_at = millis();
@@ -296,6 +318,12 @@ static void workerTask(void *)
 void setup()
 {
     setCpuFrequencyMhz(240);
+#ifdef CYD_S3
+    s3link.begin(Serial, cyds3::LINK_BAUD, 4096);
+    cyds3::begin(tft, 170);   // the maker's panel set-up, this panel's VCOM, the right way up
+    pickDisplaySpeed();
+    cyds3::landscape(tft);
+#else
     Serial.setRxBufferSize(2048);
     Serial.begin(KP_BAUD);
     pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
@@ -307,6 +335,7 @@ void setup()
     tft.setRotation(3);
     tft.setBrightness(170);
     pickDisplaySpeed();
+#endif
     tft.fillScreen(0x0000);
     tft.setTextDatum(middle_center);
     tft.setFont(&fonts::FreeSerifItalic12pt7b);
@@ -325,7 +354,12 @@ void setup()
     render_begin(cam, S);   // the maps, built once
     mainTask = xTaskGetCurrentTaskHandle();
     xTaskCreatePinnedToCore(workerTask, "render2", 10240, nullptr, 5, &worker, 0);
+#ifdef CYD_S3
+    cyds3::measure_refresh(tft);
+    pusher.begin(tft, 0);   // (the bus is the pusher's from here: no startWrite held)
+#else
     tft.startWrite();   // held for good (the touch controller has its own pins)
+#endif
     Serial.printf("heap free %u, largest %u, maps %d/31\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), render_memory_ok());
 }
@@ -398,10 +432,21 @@ void loop()
         balance(bi, t2 - t1, jobUs);
         us_render += t2 - t1;
         overlays(bufs[k], bx, s);
+#ifdef CYD_S3
+        {   // into the frame being built (PSRAM); it goes whole, below
+            uint16_t *f = pusher.back();
+            for (int y = 0; y < RH; y++) memcpy(f + y * RW + bx, bufs[k] + y * BANDW, BANDW * 2);
+        }
+#else
         tft.waitDMA();
         tft.pushImageDMA(bx, 0, BANDW, RH, (lgfx::swap565_t *)bufs[k]);
+#endif
         pollLink();
     }
+#ifdef CYD_S3
+    pusher.submit(0, RH);   // sent turned, in step with the refresh, while the next frame is drawn
+    if (!linked) s3link.try_other(Serial, cyds3::LINK_BAUD);
+#endif
     frames++;
     if (now - lastFps > 3000) {
         uint8_t m[5];

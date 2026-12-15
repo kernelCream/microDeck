@@ -4,6 +4,7 @@
 #include "hw.h"
 #include "keeper.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
@@ -33,13 +34,23 @@ static void send(uint8_t type, const void *p, int n)
     xSemaphoreGive(s_tx);
 }
 
+// the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud, and the view 40 times a second
+static bool s_s3;
+static bool cyd_is_s3()
+{
+    nvs_handle_t h;
+    uint8_t k = 0;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &k); nvs_close(h); }
+    return k == 2;
+}
+
 static void task(void *)
 {
     kp_parser_t ps = {};
     uint8_t rx[64];
     TickType_t last = xTaskGetTickCount();
     for (;;) {
-        vTaskDelayUntil(&last, pdMS_TO_TICKS(50));   // 20 Hz
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(s_s3 ? 25 : 50));   // 40 or 20 Hz
         int n = uart_read_bytes(PORT, rx, sizeof rx, 0);
         for (int i = 0; i < n; i++) {
             uint8_t type;
@@ -76,7 +87,8 @@ void start()
     s_tx = xSemaphoreCreateMutex();
     s_state_mux = xSemaphoreCreateMutex();
     uart_config_t cfg = {};
-    cfg.baud_rate = KP_BAUD;
+    s_s3 = cyd_is_s3();
+    cfg.baud_rate = s_s3 ? KP_BAUD_S3 : KP_BAUD;
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;
