@@ -13,6 +13,8 @@ struct Input {
     bool phase_pressed;
     bool touch, touch_pressed;   // the CYD: a finger on the Light world
     int tx, ty;                  // where, CYD logical pixels (160 x 120)
+    bool tap2;                   // a second finger tapped (the CYD-S3), while the first may hold a crate
+    int t2x, t2y;
 };
 
 enum Sfx : uint8_t {

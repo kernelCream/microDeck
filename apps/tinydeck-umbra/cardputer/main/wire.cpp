@@ -8,6 +8,7 @@
 #include "freertos/semphr.h"
 #include <string.h>
 #include "esp_log.h"
+#include "nvs.h"
 
 namespace wire {
 
@@ -19,6 +20,8 @@ static volatile bool s_req;
 static volatile bool s_down;
 static volatile int s_x, s_y;
 static volatile uint32_t s_touch_at;
+static volatile bool s_tap;
+static volatile int s_tap_x, s_tap_y;
 static bool s_up;
 static volatile uint32_t s_tx_frames, s_tx_bytes, s_rx_bytes;
 volatile uint16_t cyd_diag[13];   // what the CYD says it receives (from its requests)
@@ -69,6 +72,9 @@ static void rx_task(void *)
                 case UM_TOUCH:
                     if (len >= 3) { s_down = p[0]; s_x = p[1]; s_y = p[2]; s_touch_at = hw::millis(); }
                     break;
+                case UM_TAP:
+                    if (len >= 2) { s_tap_x = p[0]; s_tap_y = p[1]; s_tap = true; }
+                    break;
                 case UM_FPS:
                     ESP_LOGI("wire", "UM_FPS frame, %d bytes: %02x %02x %02x %02x", len, len > 0 ? p[0] : 0, len > 1 ? p[1] : 0, len > 2 ? p[2] : 0, len > 3 ? p[3] : 0);
                     if (len >= 4) { cyd_fps = p[0]; cyd_render_ms = p[1]; cyd_out_ms = p[2]; cyd_mhz = p[3]; }
@@ -93,7 +99,10 @@ void start()
 {
     s_tx = xSemaphoreCreateMutex();
     uart_config_t cfg = {};
-    cfg.baud_rate = UM_BAUD;
+    uint8_t kind = 0;   // the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud
+    nvs_handle_t h;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    cfg.baud_rate = kind == 2 ? UM_BAUD_S3 : UM_BAUD;
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;
@@ -111,6 +120,13 @@ void start()
 
 bool connected() { return s_heard && hw::millis() - s_heard < 3000; }
 Touch touch() { return {s_down, s_x, s_y}; }
+bool take_tap(int *x, int *y)
+{
+    if (!s_tap) return false;
+    *x = s_tap_x, *y = s_tap_y;
+    s_tap = false;
+    return true;
+}
 bool take_req() { bool r = s_req; s_req = false; return r; }
 
 }  // namespace wire

@@ -2,7 +2,8 @@
 // screens as the TinyDeck shows them (the CYD above, the Cardputer below) to out/NNNN.ppm.
 //
 //   play LEVEL SCRIPT [every]      script lines: "<frames> <keys>"  keys: l r u d j s (held), !j !s !p (pressed
-//                                   on the first frame), t<x>,<y> (touch at CYD logical pixels), # comment
+//                                   on the first frame), t<x>,<y> (touch at CYD logical pixels), T<x>,<y> (a second
+//                                   finger's tap there, on the first frame: the CYD-S3), # comment
 //   every N: write every Nth frame (default: only frames listed with "shot")
 #include "game.h"
 #include "render.h"
@@ -63,6 +64,7 @@ int main(int argc, char **argv)
     if (!sf) { perror(argv[2]); return 1; }
     char line[256];
     int frame = 0, shots = 0, mode = -1, sel = 0;
+    bool prev_touch = false;   // a finger held from the line before is still the same touch
     um_state_t s;
     static uint8_t wire[2048];
     if (system("mkdir -p out")) {}
@@ -82,6 +84,7 @@ int main(int argc, char **argv)
             printf("  f%d: player %.1f,%.1f %s hp %d souls %d deaths %d %s\n", frame, s.px / 16.0, s.py / 16.0, s.world ? "SHADOW" : "light", s.hp,
                    s.souls, s.deaths, game::cleared ? "CLEARED" : "");
             if (getenv("DUMP")) {
+                printf("     camera %.1f,%.1f\n", s.camx / 16.0, s.camy / 16.0);
                 for (int i = 0; i < s.nent; i++) printf("     ent %d at %d,%d flags %x\n", s.ent[i].type, s.ent[i].x, s.ent[i].y, s.ent[i].flags);
                 printf("     tile changes so far: %d\n", s.chg_total);
                 for (int i = 0; i < s.nbeam; i++) printf("     beam %d,%d -> %d,%d\n", s.beam[i].x0, s.beam[i].y0, s.beam[i].x1, s.beam[i].y1);
@@ -98,7 +101,7 @@ int main(int argc, char **argv)
         }
         sscanf(line, "%d %199[^\n]", &n, keys);
         game::Input in = {};
-        int tx = -1, ty = -1;
+        int tx = -1, ty = -1, t2x = -1, t2y = -1;
         for (char *k = keys; *k; k++) {
             if (*k == '!') {
                 k++;
@@ -108,6 +111,7 @@ int main(int argc, char **argv)
                 continue;
             }
             if (*k == 't') { sscanf(k + 1, "%d,%d", &tx, &ty); while (k[1] && k[1] != ' ') k++; continue; }
+            if (*k == 'T') { sscanf(k + 1, "%d,%d", &t2x, &t2y); while (k[1] && k[1] != ' ') k++; continue; }
             if (*k == 'l') in.left = true;
             if (*k == 'r') in.right = true;
             if (*k == 'u') in.up = true;
@@ -119,7 +123,9 @@ int main(int argc, char **argv)
         for (int f = 0; f < n; f++) {
             game::Input fi = in;
             if (f > 0) { fi.jump_pressed = fi.shoot_pressed = fi.phase_pressed = false; }
-            if (tx >= 0) { fi.touch = true; fi.touch_pressed = f == 0; fi.tx = tx; fi.ty = ty; }
+            if (tx >= 0) { fi.touch = true; fi.touch_pressed = f == 0 && !prev_touch; fi.tx = tx; fi.ty = ty; }
+            if (t2x >= 0 && f == 0) { fi.tap2 = true; fi.t2x = t2x; fi.t2y = t2y; }
+            prev_touch = tx >= 0;
             game::step(fi, 1 / 60.0f);
             game::snapshot(s, mode >= 0 ? mode : game::cleared ? M_CLEAR : M_PLAY);
             s.sel = (uint8_t)sel; s.unlocked = 2;
@@ -138,6 +144,7 @@ int main(int argc, char **argv)
             }
         }
     }
+    printf("light shots %d, grabs %d\n", sfx_count[game::SFX_SHOOT_L], sfx_count[game::SFX_GRAB]);
     printf("frames %d, final: player %.0f,%.0f world %s hp %d souls %d/%d deaths %d cleared %d time %.1f\n", frame, s.px / 16.0, s.py / 16.0,
            s.world ? "SHADOW" : "light", s.hp, s.souls, game::total_souls(), s.deaths, game::cleared, game::level_time);
     return 0;

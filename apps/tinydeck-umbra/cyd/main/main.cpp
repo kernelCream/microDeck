@@ -3,7 +3,17 @@
 // core 1 while core 0 scales the previous frame 2x and pushes it to the panel by DMA.
 //
 // Touch: the finger reaches into the Light world (grab a crate, flip a lever, shoot at a spot).
+//
+// -DCYD_S3, the CYD-S3: the link at 5 Mbaud on IO43/44 (either way round), each frame sent turned in step
+// with the panel's refresh (cyd_s3_idf.cpp: no tearing while the camera scrolls), and the capacitive glass
+// with two fingers: one holds a crate while the other taps (a shot, a lever, a mirror). No calibration.
 #include "ili9341.h"
+#ifdef CYD_S3
+#include "cyd_s3_idf.h"
+#define LINK_BAUD cyds3::link_baud()
+#else
+#define LINK_BAUD UM_BAUD
+#endif
 #include "render.h"
 #include "umbra.h"
 #include "level.h"
@@ -102,6 +112,9 @@ static bool poll_link(int wait_ms)
             int len;
             if (!um_feed(&ps, rx[i], &type, &p, &len)) continue;
             d_frames++;
+#ifdef CYD_S3
+            cyds3::link_heard();
+#endif
             if (type == UM_STATE) {
                 if (um_unpack(&S, p, len)) { fresh = true; have_state = true; state_at = ms(); d_states++; }
                 else d_unpack_bad++;
@@ -122,6 +135,7 @@ static bool poll_link(int wait_ms)
 }
 
 // ---------------------------------------------------------------- touch (XPT2046, the calibration TinyDeck Groove stored)
+#ifndef CYD_S3
 static const gpio_num_t T_CLK = GPIO_NUM_25, T_MOSI = GPIO_NUM_32, T_MISO = GPIO_NUM_39, T_CS = GPIO_NUM_33;
 static float cal[6];
 static bool cal_ok;
@@ -184,6 +198,52 @@ static void touch_task(void *)
         down = d;
     }
 }
+#else
+// The capacitive glass: the first finger down is the hand (it grabs, drags, taps, as on the classic CYD);
+// a second finger landing meanwhile is a tap of its own (UM_TAP). When the hand lifts and another finger
+// stays, that one is let be until every finger is off (else a held crate would jump to it).
+static void touch_task(void *)
+{
+    bool down = false, wait_clear = false, second = false;
+    int hx = 0, hy = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(12));
+        int xs[2], ys[2];
+        int n = cyds3::touch_read(xs, ys);
+        if (n == 0) wait_clear = false;
+        int hand = -1;
+        if (n && !wait_clear) {
+            if (!down) hand = 0;
+            else {   // the finger nearest where the hand was
+                int best = 1 << 30;
+                for (int i = 0; i < n; i++) {
+                    int d = (xs[i] - hx) * (xs[i] - hx) + (ys[i] - hy) * (ys[i] - hy);
+                    if (d < best) best = d, hand = i;
+                }
+                if (best > 60 * 60) hand = -1, wait_clear = true;   // the hand lifted; this is the other finger
+            }
+        }
+        if (hand >= 0) {
+            hx = xs[hand], hy = ys[hand];
+            uint8_t m[3] = {1, (uint8_t)(hx / 2), (uint8_t)(hy / 2)};
+            send(UM_TOUCH, m, 3);
+            bool two = n == 2;
+            if (two && !second) {   // a second finger just landed: a tap there
+                uint8_t t[2] = {(uint8_t)(xs[1 - hand] / 2), (uint8_t)(ys[1 - hand] / 2)};
+                send(UM_TAP, t, 2);
+            }
+            second = two;
+        } else {
+            if (down) {
+                uint8_t m[3] = {0, 0, 0};
+                send(UM_TOUCH, m, 3);
+            }
+            second = false;
+        }
+        down = hand >= 0;
+    }
+}
+#endif
 
 // ---------------------------------------------------------------- frames on two cores
 static uint16_t *fb[2];
@@ -221,7 +281,7 @@ static void link_init()
     periph_module_reset(PERIPH_UART0_MODULE);
     periph_module_enable(PERIPH_UART0_MODULE);
     uart_config_t uc = {};
-    uc.baud_rate = UM_BAUD;
+    uc.baud_rate = LINK_BAUD;
     uc.data_bits = UART_DATA_8_BITS;
     uc.parity = UART_PARITY_DISABLE;
     uc.stop_bits = UART_STOP_BITS_1;
@@ -229,8 +289,12 @@ static void link_init()
     uc.source_clk = UART_SCLK_APB;
     uart_driver_install(PORT, 8192, 1024, 0, nullptr, 0);
     for (int i = 0; i < 5 && uart_param_config(PORT, &uc) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+#ifdef CYD_S3
+    cyds3::link_pins(PORT);
+#else
     uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    uart_set_baudrate(PORT, UM_BAUD);
+#endif
+    uart_set_baudrate(PORT, LINK_BAUD);
 }
 
 // a request for everything, carrying the link counters and why the CYD last restarted
@@ -288,9 +352,14 @@ static void waiting_screen(uint32_t t)
 extern "C" void app_main()
 {
     s_tx = xSemaphoreCreateMutex();
+#ifdef CYD_S3
+    nvs_flash_init();   // before the link: what Home learned about the board (which way round the link is, VCOM)
+#endif
     // the link first: the Cardputer may already be talking
     link_init();
-
+#ifdef CYD_S3
+    bool touch_ok = cyds3::touch_begin();
+#else
     // touch calibration, from TinyDeck Groove (same CYD)
     if (nvs_flash_init() == ESP_OK) {
         nvs_handle_t h;
@@ -308,6 +377,7 @@ extern "C" void app_main()
     g.mode = GPIO_MODE_INPUT;
     gpio_config(&g);
     gpio_set_level(T_CS, 1);
+#endif
 
     lcd::init();
     for (auto &f : fb) f = (uint16_t *)heap_caps_malloc(LW * LH * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -320,7 +390,10 @@ extern "C" void app_main()
     for (auto &o : outR) { o.W = LW; o.H = LH; }
     main_task = xTaskGetCurrentTaskHandle();
     xTaskCreatePinnedToCore(output_task, "out", 4096, nullptr, 6, &out_task, 0);
-    xTaskCreatePinnedToCore(touch_task, "touch", 3072, nullptr, 3, nullptr, 0);
+#ifdef CYD_S3
+    if (touch_ok)
+#endif
+        xTaskCreatePinnedToCore(touch_task, "touch", 3072, nullptr, 3, nullptr, 0);
     vTaskPrioritySet(nullptr, 5);
     send_diag();   // straight away: it carries why the CYD (re)started
 
@@ -332,6 +405,13 @@ extern "C" void app_main()
         uint32_t now = ms();
         // the link must run at 2 Mbaud: something once left it at the boot loader's 115200. Check, mend.
         // nothing intelligible for 2 s: set the link up again from scratch
+#ifdef CYD_S3
+        if (!d_frames) {   // nothing heard yet: maybe the wires are the other way round
+            xSemaphoreTake(s_tx, portMAX_DELAY);
+            cyds3::link_try_other(PORT);
+            xSemaphoreGive(s_tx);
+        }
+#endif
         static uint32_t frames_seen, frames_at;
         if (d_frames != frames_seen) { frames_seen = d_frames; frames_at = now; }
         else if (now - frames_at > 2000) {
@@ -345,8 +425,9 @@ extern "C" void app_main()
         if (now - baud_at > 1000) {
             baud_at = now;
             uint32_t baud = 0;
-            if (uart_get_baudrate(PORT, &baud) == ESP_OK && (baud < UM_BAUD * 98 / 100 || baud > UM_BAUD * 102 / 100)) {
-                uart_set_baudrate(PORT, UM_BAUD);
+            uint32_t want = LINK_BAUD;
+            if (uart_get_baudrate(PORT, &baud) == ESP_OK && (baud < want * 98 / 100 || baud > want * 102 / 100)) {
+                uart_set_baudrate(PORT, want);
                 d_rebaud++;
             }
         }
