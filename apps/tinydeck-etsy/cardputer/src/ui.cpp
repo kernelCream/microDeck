@@ -65,7 +65,7 @@ String fit(const String& s, int maxW) {
     return t + "..";
 }
 
-static String firstLine(const String& s) {
+String firstLine(const String& s) {
     int nl = s.indexOf('\n');
     return nl < 0 ? s : s.substring(0, nl);
 }
@@ -403,7 +403,7 @@ static void drawOrderRow(int y, bool isSel, const String& buyer, const String& t
     if (!isSel) canvas.drawFastHLine(7, y + ROW_H - 1, W - 14, PANEL);
 }
 
-static String itemsSummary(int n, const String& firstTitle) {
+String itemsSummary(int n, const String& firstTitle) {
     String s = String(n) + (n == 1 ? " item" : " items");
     if (firstTitle.length()) s += " - " + firstTitle;
     return s;
@@ -421,7 +421,7 @@ uint16_t shipStateColor(uint8_t s) {
     }
 }
 
-static String shipStateShort(const ShipRow& r) {
+String shipStateShort(const ShipRow& r) {
     switch (r.state) {
         case SS_DELIVERED: return r.eventAt ? "Delivered " + fmtDate(r.eventAt) : String("Delivered");
         case SS_PRE: return "Pre-transit";

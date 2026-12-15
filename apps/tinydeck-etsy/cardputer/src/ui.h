@@ -34,6 +34,9 @@ constexpr int PAY_ROWS = (H - HEADER_H - 1 - PAY_SUM_H) / PAY_ROW_H;
 
 inline int rowsFor(int tab) { return tab == TAB_PAYOUTS ? PAY_ROWS : ROWS; }
 uint16_t shipStateColor(uint8_t s);
+String firstLine(const String& s);                       // up to the first newline
+String itemsSummary(int n, const String& firstTitle);   // "3 items - Mug": a list row's second line
+String shipStateShort(const ShipRow& r);                 // "In transit", "Delivered Nov 22"...
 
 // Fonts shared with the tools
 #define UI_F_BODY (&fonts::efontJA_12)
