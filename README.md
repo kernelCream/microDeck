@@ -346,6 +346,7 @@ CYD's touch calibration.
 | Keeper | `apps/tinydeck-keeper` | Lighthouse keeper with a voxel island. |
 | Aquarium | `apps/tinydeck-aquarium` | A living aquarium scene. |
 | Groove | `apps/tinydeck-groove` | Groovebox: sound on the S3, touch pads on the CYD (built into Home's flash). |
+| GPS | `apps/tinydeck-gps` | Checks a GPS module on the Cardputer's Grove port (TX on G1 or G2; it finds the pin and baud itself): fix, satellites and signal, raw NMEA (Tab); a compass (GPS course + gyro, or a sun sight); local time, the sun, the trip; a sky plot of the satellites on the CYD-S3. |
 | Sky | `apps/tinydeck-sky` | Planetarium (Astronomy Engine, d3-celestial data); the place and clock from a GPS module on the Grove port. |
 | Code | `apps/tinydeck-code` | A small VS Code with Lua 5.4: side bar below, editor on top. |
 | Writer | `apps/tinydeck-writer` | Word processor: .odt/.docx/.txt, PDF export. |
@@ -375,6 +376,7 @@ the keyboard. The others still run their classic-CYD half only.
 | Suncoast | Touch stick and ACT / RUN / HORN / CAM buttons. |
 | Academy | Touch as on the classic CYD, without calibration. |
 | Umbra | Two fingers: hold a crate with one, tap with the other to shoot or flip a lever. |
+| GPS | New, CYD-S3 only: the satellites' sky plot; a tap for the compass and more. |
 | Maps (trails, GPS) | The trail list (paged, near you or near the map), trail card, hike HUD and stats. |
 
 Suncoast, Academy and Umbra (and Sky's ESP-IDF half, `cyd/build.sh s3`, no longer the one packed) are ESP-IDF apps: on the S3 they share `home/tinydeck-home/boards/cyd_s3_idf.cpp`,

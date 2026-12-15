@@ -31,6 +31,7 @@ APPS = [
     ('Rollaway', 'A marble that rolls between the screens', D + '/apps/tinydeck-rollaway/cardputer/build/rollaway.bin', ''),
     ('SnakeByte', 'Learn Python', D + '/home/tinydeck-home/release/builtin/snakebyte.bin', D + '/systems/cyd-mirror/.pio/build/cyd-p1/firmware.bin'),
     ('Academy', 'Thousands of free courses, offline', D + '/apps/tinydeck-academy/cardputer/build/academy.bin', D + '/apps/tinydeck-academy/cyd/build/academy_cyd.bin'),
+    ('GPS', 'Is the GPS module working: fix, satellites, raw NMEA', D + '/apps/tinydeck-gps/cardputer/build/gps.bin', ''),
 ]
 # the CYD-S3 halves of the apps ported to it
 S3 = {'Maps': D + '/apps/tinydeck-maps/cyd/.pio/build/cyd-s3/firmware.bin',
@@ -47,7 +48,8 @@ S3 = {'Maps': D + '/apps/tinydeck-maps/cyd/.pio/build/cyd-s3/firmware.bin',
       'Sky': D + '/apps/tinydeck-sky/cyd/.pio/build/cyd-s3/firmware.bin',
       'Suncoast': D + '/apps/tinydeck-suncoast/cyd/build_s3/suncoast_cyd.bin',
       'Academy': D + '/apps/tinydeck-academy/cyd/build_s3/academy_cyd.bin',
-      'Umbra': D + '/apps/tinydeck-umbra/cyd/build_s3/umbra_cyd.bin'}
+      'Umbra': D + '/apps/tinydeck-umbra/cyd/build_s3/umbra_cyd.bin',
+      'GPS': D + '/apps/tinydeck-gps/cyd/.pio/build/cyd-s3/firmware.bin'}
 shutil.rmtree(OUT, ignore_errors=True)
 missing = []
 for name, tag, cp, cyd in APPS:
@@ -61,7 +63,7 @@ for name, tag, cp, cyd in APPS:
         shutil.copy(cyd, os.path.join(d, 'cyd.bin'))
     if name in S3 and os.path.exists(S3[name]):
         shutil.copy(S3[name], os.path.join(d, 'cyd-s3.bin'))
-    open(os.path.join(d, 'info.txt'), 'w').write('name=%s\ntagline=%s\n' % (name, tag) + ('icon=moon\naccent=#FF5A36\n' if name == 'Rollaway' else ''))
+    open(os.path.join(d, 'info.txt'), 'w').write('name=%s\ntagline=%s\n' % (name, tag) + ('icon=moon\naccent=#FF5A36\n' if name == 'Rollaway' else 'icon=map\n' if name == 'GPS' else ''))
     print('%-6s cardputer %4d KB  cyd %4d KB' % (name, os.path.getsize(cp) // 1024, os.path.getsize(cyd) // 1024 if os.path.exists(cyd) else 0))
 if missing:
     print('not built here, left out: ' + ', '.join(missing))
