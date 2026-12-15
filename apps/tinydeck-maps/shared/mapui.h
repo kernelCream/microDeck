@@ -393,7 +393,7 @@ inline void draw_list(Frame &f, const List &l, int scroll, int pressed)
     if (l.n == 0) {
         const char *m = l.kind == LK_CITIES ? "No maps on the card"
                         : l.kind == LK_TRAILS ? (l.flags & LF_NO_TRAILS ? "No trails in this map yet: build it again" : l.flags & LF_CAMPS ? "No camps on this map" : "No trails on this map")
-                        : (l.flags & LF_BUSY) ? "Looking..." : l.header[0] ? "Nothing found" : "Type on the Cardputer to search";
+                        : (l.flags & LF_BUSY) ? "Looking..." : l.header[0] ? "Nothing found" : "Type on Core 1 to search";
         mtext::draw8(f, 16, ry + 22, m, mtext::M, R_CARDDIM);
     }
     auto page_row = [&](int y, bool down, bool more) {

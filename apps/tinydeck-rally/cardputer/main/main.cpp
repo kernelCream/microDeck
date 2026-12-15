@@ -72,7 +72,7 @@ bool run_menu(const char *title, std::vector<Item> &items, int *selp = nullptr, 
             g.fill(0, 0, LCD_W, 16, 0x18E3);
             g.fill(0, 0, 3, 16, col::ORA);
             g.text(8, 8, title, &F::Font2, col::TEXT, lgfx::middle_left);
-            if (!wire::connected()) g.text(LCD_W - 4, 8, "CYD not connected", &F::Font0, col::RED, lgfx::middle_right);
+            if (!wire::connected()) g.text(LCD_W - 4, 8, "Core 2 not connected", &F::Font0, col::RED, lgfx::middle_right);
             for (int i = 0; i < ROWS && top + i < (int)items.size(); i++) {
                 Item &it = items[top + i];
                 int y = 18 + i * RHT;
@@ -245,7 +245,7 @@ void main_menu()
     v.push_back({"Stages", nullptr, nullptr, [&chose] { if (stage_menu()) { chose = true; return true; } return false; }, nullptr});
     v.push_back({"Settings", nullptr, nullptr, [] { settings_menu(); return false; }, nullptr});
     v.push_back({"Controls", nullptr, nullptr, [] { help(); return false; }, nullptr});
-    bool r = run_menu("TinyDeck Rally", v);
+    bool r = run_menu("microDeck Rally", v);
     if (!racing && !chose && !r) return;
     paused = false;
     (void)chose;

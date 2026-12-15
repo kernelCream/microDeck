@@ -483,7 +483,7 @@ void setup()
 {
 #ifdef CYD_S3
     setCpuFrequencyMhz(240);
-    s3link.begin(Serial, ET_BAUD, 8192);   // the UART connector, the way round that worked last time
+    s3link.begin(Serial, cyds3::LINK_BAUD, 8192);   // the UART connector, the way round that worked last time
     cyds3::begin(tft, BRIGHT);             // the maker's panel set-up, this panel's VCOM, the right way up
     tft.fillScreen(BG);
     frame.setColorDepth(16);
@@ -526,7 +526,7 @@ void loop()
     // ask again while nothing has come (the Cardputer may have started after us)
     if ((!view.have || now - lastHeard > 4000) && now - lastReq > 1000) { send(ET_REQ, nullptr, 0); lastReq = now; }
 #ifdef CYD_S3
-    if (!lastHeard) s3link.try_other(Serial, ET_BAUD);   // nothing heard yet: maybe the wires are the other way round
+    if (!lastHeard) s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
 #endif
     if (relayout) {
         relayout = false;

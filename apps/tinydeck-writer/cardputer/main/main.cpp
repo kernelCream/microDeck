@@ -143,7 +143,7 @@ extern "C" void app_main()
     gfx::init();
     gfx::clear(gfx::rgb(0xF2F2F2));
     gfx::rect(0, 0, gfx::W, 30, gfx::rgb(0x2A6FCE));
-    gfx::text(10, 21, "TinyDeck Writer", gfx::rgb(0xFFFFFF), gfx::M);
+    gfx::text(10, 21, "microDeck Writer", gfx::rgb(0xFFFFFF), gfx::M);
     gfx::text(10, 60, "Opening the SD card...", gfx::rgb(0x6E6E6E), gfx::S);
     gfx::push();
     lcd::brightness(80);

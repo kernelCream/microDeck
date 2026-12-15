@@ -152,7 +152,7 @@ void main_menu()
     v.push_back({"Volume", [] { return std::to_string(sim::S.volume); },
                  [](int d) { int x = sim::S.volume + d * 10; sim::S.volume = (uint8_t)(x < 0 ? 0 : x > 100 ? 100 : x); }, nullptr});
     v.push_back({"Controls help", nullptr, nullptr, [] { help(); return false; }});
-    run_menu("TinyDeck Flight", v);
+    run_menu("microDeck Flight", v);
     sim::save_settings();
     sim::paused = was && sim::F.crashed ? true : false;
 }
@@ -226,7 +226,7 @@ extern "C" void app_main(void)
     panel::init();
     xTaskCreatePinnedToCore(input_task, "input", 4096, nullptr, 15, nullptr, 0);
     ESP_LOGI("flight", "free RAM %u B", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-    wire::msg(1, 6, "TinyDeck Flight: Cessna 172. ` for the menu");
+    wire::msg(1, 6, "microDeck Flight: Cessna 172. ` for the menu");
     uint32_t last_draw = 0, last_mission = 0;
     for (;;) {
         kbd::Event ev;

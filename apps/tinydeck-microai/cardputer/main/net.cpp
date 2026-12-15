@@ -83,7 +83,7 @@ static void task(void *)
         Saved nets[7];
         int k = saved(nets, 7);
         if (k == 0) {
-            set_status(AP_OFFLINE, "No Wi-Fi saved: join one in TinyDeck Home");
+            set_status(AP_OFFLINE, "No Wi-Fi saved: join one in microDeck Home");
             for (int i = 0; i < 50 && !s_retry; i++) vTaskDelay(pdMS_TO_TICKS(100));
             s_retry = false;
             continue;

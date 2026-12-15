@@ -105,7 +105,7 @@ static void write_file()
     fprintf(f, "# a local server (Ollama: http://<computer>:11434) and its model\n");
     fprintf(f, "local_url = %s\nlocal_model = %s\n\n", C.local_url, C.local_model);
     fprintf(f, "# keep each chat as a Markdown file in /microai/chats\nsave_chats = %s\n\n", C.save_chats ? "yes" : "no");
-    fprintf(f, "# a network to use besides the ones TinyDeck Home knows\nwifi_ssid = %s\nwifi_pass = %s\n\n", C.wifi_ssid, C.wifi_pass);
+    fprintf(f, "# a network to use besides the ones microDeck Home knows\nwifi_ssid = %s\nwifi_pass = %s\n\n", C.wifi_ssid, C.wifi_pass);
     fprintf(f, "# what the model is told about where it is\nsystem = %s\n", C.system);
     fclose(f);
 }

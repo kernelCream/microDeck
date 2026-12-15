@@ -332,7 +332,7 @@ static void calibrate()
         tft.drawString("Touch the cross", W / 2, i == 2 ? 70 : 170);
         tft.setFont(&F::Font2);
         tft.setTextColor(C_DIM);
-        tft.drawString("TinyDeck Groove - touch setup", W / 2, i == 2 ? 92 : 192);
+        tft.drawString("microDeck Groove - touch setup", W / 2, i == 2 ? 92 : 192);
         tft.drawFastHLine(sx[i] - 14, sy[i], 29, C_ACC);
         tft.drawFastVLine(sx[i], sy[i] - 14, 29, C_ACC);
         tft.drawCircle(sx[i], sy[i], 7, C_ACC);
@@ -986,7 +986,7 @@ static void drawHome()
     tft.setTextDatum(top_left);
     tft.setFont(&F::Font2);
     tft.setTextColor(C_DIM);
-    tft.drawString("TinyDeck", 146, 8);
+    tft.drawString("microDeck", 146, 8);
     tft.setFont(&F::FreeSansBold12pt7b);
     tft.setTextColor(RGB(60, 40, 120));
     tft.drawString("GROOVE", 147, 27);
@@ -1259,12 +1259,12 @@ static void waiting()
     tft.setTextDatum(middle_center);
     tft.setFont(&F::FreeSansBold12pt7b);
     tft.setTextColor(RGB(60, 40, 120));
-    tft.drawString("TinyDeck Groove", W / 2 + 1, 102);
+    tft.drawString("microDeck Groove", W / 2 + 1, 102);
     tft.setTextColor(RGB(200, 184, 255));
-    tft.drawString("TinyDeck Groove", W / 2, 100);
+    tft.drawString("microDeck Groove", W / 2, 100);
     tft.setFont(&F::Font2);
     tft.setTextColor(C_DIM);
-    tft.drawString("waiting for the Cardputer...", W / 2, 132);
+    tft.drawString("waiting for Core 1...", W / 2, 132);
     for (int t = 0; t < GV_TRACKS; t++) glossy(&tft, 64 + t * 24, 160, 18, 18, 5, TC[t]);
 }
 
@@ -1533,7 +1533,7 @@ void setup()
 {
     setCpuFrequencyMhz(240);
 #ifdef CYD_S3
-    s3link.begin(Serial, GV_BAUD, 8192);
+    s3link.begin(Serial, cyds3::LINK_BAUD, 8192);
     USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
     USBSerial.begin(115200);
     prefs.begin("groove", false);
@@ -1633,7 +1633,7 @@ void loop()
 #endif
     if (!haveSong) {
 #ifdef CYD_S3
-        s3link.try_other(Serial, GV_BAUD);   // nothing heard yet: maybe the wires are the other way round
+        s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
 #endif
         if (millis() - lastReq > 500) { lastReq = millis(); send(GV_REQ_SYNC, nullptr, 0); }
         return;

@@ -482,7 +482,7 @@ static void showInstaDetail() {
         docAdd("Today " + signedNum(s.gainedToday) + "   7 days " + signedNum(s.gainedWeek),
                s.gainedWeek < 0 ? RED : GREEN);
         if (s.countingSince)
-            docAdd("Counted by the Cardputer since " + fmtDate(s.countingSince) + ", so 7 days isn't complete yet.",
+            docAdd("Counted by Core 1 since " + fmtDate(s.countingSince) + ", so 7 days isn't complete yet.",
                    DIM, 2);
     }
     if (s.error.length()) docAdd(s.error, RED, 2);

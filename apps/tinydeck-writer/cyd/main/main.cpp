@@ -245,12 +245,13 @@ static void mark_cursor(bool *which, int y, int h)
 }
 static void splash()
 {
-    // a white page with the name, until the Cardputer speaks
-    static const uint8_t T[] = "TinyDeck Writer";
+    // a white page with the name, until Core 1 speaks
+    static const uint8_t T[] = "microDeck Writer";
+    const int TN = sizeof T - 1;
     uint8_t list[64];
     int n = 0;
     list[n++] = IT_TEXT;
-    int16_t x = (int16_t)((160 - rnd::text_width(face_of(FAM_SANS, true, false), 22, (const char *)T, 15) / 2) * 4);
+    int16_t x = (int16_t)((160 - rnd::text_width(face_of(FAM_SANS, true, false), 22, (const char *)T, TN) / 2) * 4);
     list[n++] = (uint8_t)x; list[n++] = (uint8_t)(x >> 8);
     list[n++] = 120; list[n++] = 0;
     list[n++] = (uint8_t)face_of(FAM_SANS, true, false);
@@ -258,9 +259,9 @@ static void splash()
     uint16_t c = rgb565(0x2A6FCE);
     list[n++] = (uint8_t)c; list[n++] = (uint8_t)(c >> 8);
     list[n++] = 0; list[n++] = 0; list[n++] = 0;
-    list[n++] = 15;
-    memcpy(list + n, T, 15);
-    n += 15;
+    list[n++] = TN;
+    memcpy(list + n, T, TN);
+    n += TN;
     memcpy(s_show, list, n);
     s_show_n = n;
     s_bg = 0xFFFF;

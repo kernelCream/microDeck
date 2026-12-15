@@ -446,7 +446,7 @@ static void display_task(void *)
             case MODE_TITLE:
                 ui_text(s_fb, 240, 135, 8, 18, "TILT WORLDS", tc.accent, 2, 2, true);
                 draw_menu_panel(TITLE_MENU, 4, s_menu, 130, 28, 104);
-                ui_text(s_fb, 240, 135, 8, 128, ms() - s_cyd_heard > 3000 ? "CYD? (the main board is there)" : "roll it around: it's live", 0xD0D0D0, 0, 1, true);
+                ui_text(s_fb, 240, 135, 8, 128, ms() - s_cyd_heard > 3000 ? "Core 2? (the main board is there)" : "roll it around: it's live", 0xD0D0D0, 0, 1, true);
                 break;
             case MODE_SELECT: {
                 ui_dim(s_fb, 240, 135, 0, 0, 240, 135, 80);

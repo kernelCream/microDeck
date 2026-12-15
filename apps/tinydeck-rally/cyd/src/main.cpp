@@ -385,7 +385,7 @@ static void waiting(const char *line)
     tft.setTextDatum(middle_center);
     tft.setFont(&F::FreeSansBold12pt7b);
     tft.setTextColor(0xFFFF);
-    tft.drawString("TinyDeck Rally", RW / 2, 90);
+    tft.drawString("microDeck Rally", RW / 2, 90);
     tft.setFont(&F::Font2);
     tft.drawString(line, RW / 2, 120);
 }
@@ -489,7 +489,7 @@ void setup()
     // the stage's data in internal RAM while it fits (PSRAM is several times slower for the renderer's reads);
     // anything over 256 KB, or once internal RAM runs out, goes to PSRAM
     heap_caps_malloc_extmem_enable(256 * 1024);
-    s3link.begin(Serial, RL_BAUD, 4096);
+    s3link.begin(Serial, cyds3::LINK_BAUD, 4096);
     USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
     USBSerial.begin(115200);
     cyds3::begin(tft, 170);   // the maker's panel set-up, this panel's VCOM, the right way up
@@ -522,7 +522,7 @@ void setup()
     tft.startWrite();
     bench();
 #endif
-    waiting(render_memory_ok() ? "waiting for the Cardputer..." : "out of memory!");
+    waiting(render_memory_ok() ? "waiting for Core 1..." : "out of memory!");
     tft.startWrite();
 }
 
@@ -534,7 +534,7 @@ void loop()
     pollLink();
     if (!haveState) {
 #ifdef CYD_S3
-        s3link.try_other(Serial, RL_BAUD);   // nothing heard yet: maybe the wires are the other way round
+        s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
 #endif
         if (millis() - lastReq > 500) { lastReq = millis(); send(RL_REQ, nullptr, 0); }
         delay(5);

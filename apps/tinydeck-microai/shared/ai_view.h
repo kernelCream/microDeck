@@ -192,7 +192,7 @@ inline void header(Gfx &g, const View &v)
         text(g, rx, 7, b, afont::SMALL_B, th::DIM, RIGHT);
         rx -= afont::width(afont::SMALL_B, b, (int)strlen(b)) + 10;
     }
-    const char *w = !v.linked ? "Cardputer?" : v.st.phase == AP_ERROR ? "Error" : phase_word(v.st.phase);
+    const char *w = !v.linked ? "Core 1?" : v.st.phase == AP_ERROR ? "Error" : phase_word(v.st.phase);
     uint16_t c = v.st.phase == AP_ERROR || !v.linked ? th::BAD : v.st.phase == AP_OFFLINE ? th::WARN : th::FAINT;
     if (!busy(v.st.phase) || v.nm == 0) text(g, rx, 7, w, afont::SMALL, c, RIGHT);   // (busy: Stop says it)
     g.fill(0, TOP - 4, W, 1, th::c565(30, 30, 33));
@@ -216,7 +216,7 @@ inline void draw(Gfx &g, const View &v)
     int scroll = (int)lroundf(v.scroll);
     if (v.nm == 0) {   // nothing yet
         text(g, W / 2, 86, "Ask anything", afont::H1, th::TEXT, CENTER);
-        const char *hint = v.st.phase == AP_OFFLINE ? v.st.status : "Type on the Cardputer, Enter sends";
+        const char *hint = v.st.phase == AP_OFFLINE ? v.st.status : "Type on Core 1, Enter sends";
         text(g, W / 2, 120, hint, afont::SMALL, v.st.phase == AP_OFFLINE ? th::WARN : th::DIM, CENTER);
         if (v.st.phase != AP_OFFLINE) text(g, W / 2, 140, "Tab: settings    Ctrl N: new chat", afont::SMALL, th::FAINT, CENTER);
     } else if (v.lay) {

@@ -339,7 +339,7 @@ static void overlays(uint16_t *buf, int bx, const fl_state_t &s, bool cockpit)
     if (s.flags & FS_CRASHED) {
         box(40, 100, 240, 36, 8, 0xA000);
         txt(160, 112, "CRASHED", &F::FreeSansBold9pt7b, 0xFFFF, middle_center);
-        txt(160, 128, "Enter on the Cardputer to try again", &F::Font0, 0xFFFF, middle_center);
+        txt(160, 128, "Enter on Core 1 to try again", &F::Font0, 0xFFFF, middle_center);
     } else if (s.flags & FS_PAUSED) {
         box(110, 108, 100, 22, 6, 0x0000);
         txt(160, 119, "PAUSED", &F::Font2, 0xFFFF, middle_center);
@@ -353,9 +353,9 @@ static void waiting()
     tft.setTextDatum(middle_center);
     tft.setFont(&F::FreeSansBold12pt7b);
     tft.setTextColor(0xFFFF);
-    tft.drawString("TinyDeck Flight", RW / 2, 90);
+    tft.drawString("microDeck Flight", RW / 2, 90);
     tft.setFont(&F::Font2);
-    tft.drawString("Cessna 172  -  waiting for the Cardputer...", RW / 2, 120);
+    tft.drawString("Cessna 172  -  waiting for Core 1...", RW / 2, 120);
 }
 
 
@@ -461,7 +461,7 @@ void setup()
     // the world's maps in internal RAM while they fit (PSRAM is several times slower for the renderer's
     // reads); anything over 256 KB, or once internal RAM runs out, goes to PSRAM
     heap_caps_malloc_extmem_enable(256 * 1024);
-    s3link.begin(Serial, FL_BAUD, 4096);
+    s3link.begin(Serial, cyds3::LINK_BAUD, 4096);
     USBSerial.setTxTimeoutMs(0);   // nobody listening: don't wait
     USBSerial.begin(115200);
     cyds3::begin(tft, 170);   // the maker's panel set-up, this panel's VCOM, the right way up
@@ -515,7 +515,7 @@ void loop()
     pollLink();
     if (!haveState) {
 #ifdef CYD_S3
-        s3link.try_other(Serial, FL_BAUD);   // nothing heard yet: maybe the wires are the other way round
+        s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
 #endif
         if (millis() - lastReq > 500) { lastReq = millis(); send(FL_REQ, nullptr, 0); }
         delay(5);

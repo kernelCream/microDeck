@@ -812,7 +812,7 @@ static void draw(bool moving, uint32_t now)
         f.clip_all();
         f.clear(mstyle::C_LAND);
         if (s_list.kind != LK_NONE) { mapui::draw_list(f, s_list, s_list_scroll, s_list_pressed); push_frame(); return; }
-        const char *t = now - s_heard < 3000 ? "Pick a map on the Cardputer" : "Waiting for the Cardputer";
+        const char *t = now - s_heard < 3000 ? "Pick a map on Core 1" : "Waiting for Core 1";
         mtext::Label &l = *new_label();
         if (l.make(t, (int)strlen(t), mtext::M)) mtext::put(f, l, W / 2, H / 2, 0, mstyle::R_HOOD);
         push_frame();
@@ -864,7 +864,7 @@ void setup()
 {
     setCpuFrequencyMhz(240);
 #ifdef CYD_S3
-    s3link.begin(Serial, ML_BAUD, 12288);   // the UART connector, the way round that worked last time
+    s3link.begin(Serial, cyds3::LINK_BAUD, 12288);   // the UART connector, the way round that worked last time
 #else
     Serial.setRxBufferSize(12288);
     Serial.begin(ML_BAUD);
@@ -909,7 +909,7 @@ void loop()
     // nobody there (or the Cardputer restarted): say hello again
     if ((!s_pack.ok || now - s_heard > 2000) && now - s_hello_at > 700) { s_hello_at = now; send(ML_HELLO, nullptr, 0); }
 #ifdef CYD_S3
-    if (!s_heard) s3link.try_other(Serial, ML_BAUD);
+    if (!s_heard) s3link.try_other(Serial, cyds3::LINK_BAUD);
 #endif
     bool moving = step(dt);
     if (moving) { s_moved_at = now; s_dirty = true; s_near_stale = true; }

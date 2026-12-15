@@ -169,16 +169,16 @@ bool attach(GlLeader::progress_fn progress, void *user, char *err, size_t errn)
     bool ok = false;
     do {
         if (!s_link->hello(600, &s_hello)) { snprintf(err, errn, "The second screen does not answer"); break; }
-        if (s_hello.version != GL_VERSION) { snprintf(err, errn, "The CYD has another version of GBDuo 2"); break; }
+        if (s_hello.version != GL_VERSION) { snprintf(err, errn, "Core 2 has another version of GBDuo 2"); break; }
         int have = s_link->rom_query(s_info.size, s_rom_crc, 1500);
         if (have < 0) { snprintf(err, errn, "The second screen stopped answering"); break; }
         if (!have) {
             if (s_info.size > (uint32_t)s_hello.cache_kb * 1024u) {
-                snprintf(err, errn, "%u KB is more than the CYD holds (%u KB)", (unsigned)(s_info.size / 1024), (unsigned)s_hello.cache_kb);
+                snprintf(err, errn, "%u KB is more than Core 2 holds (%u KB)", (unsigned)(s_info.size / 1024), (unsigned)s_hello.cache_kb);
                 break;
             }
             if (!s_link->send_rom(s_rom, s_info.size, s_rom_crc, progress, user)) {
-                snprintf(err, errn, "Sending the cartridge to the CYD failed");
+                snprintf(err, errn, "Sending the cartridge to Core 2 failed");
                 break;
             }
         }
@@ -199,13 +199,13 @@ bool attach(GlLeader::progress_fn progress, void *user, char *err, size_t errn)
         memcpy(o.pal, gbcore_dmg_pal, sizeof o.pal);
         int r = s_link->open(o, 3000);
         if (r) {
-            snprintf(err, errn, r == 3 ? "The CYD's emulator is another build: flash both" :
-                                r == 4 ? "The CYD has no room for this cartridge's RAM" : "The CYD could not start the cartridge (%d)", r);
+            snprintf(err, errn, r == 3 ? "Core 2's emulator is another build: flash both" :
+                                r == 4 ? "Core 2 has no room for this cartridge's RAM" : "Core 2 could not start the cartridge (%d)", r);
             break;
         }
         GlRegion rg[8];
         int n = link_regions(rg);
-        if (!s_link->push_state(s_frame, s_aacc, rg, n)) { snprintf(err, errn, "Copying the console to the CYD failed"); break; }
+        if (!s_link->push_state(s_frame, s_aacc, rg, n)) { snprintf(err, errn, "Copying the console to Core 2 failed"); break; }
         s_link->cfg(cfg_now(was));
         ok = true;
     } while (0);

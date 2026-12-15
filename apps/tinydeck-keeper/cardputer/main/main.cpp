@@ -119,7 +119,7 @@ void main_menu()
                  [](int d) { int x = W.bright + d * 10; W.bright = (uint8_t)(x < 10 ? 10 : x > 100 ? 100 : x); lcd::brightness(W.bright); }, nullptr});
     v.push_back({"The keeper's keys", nullptr, nullptr, [] { desk::help(); return false; }});
     v.push_back({"New keeper", nullptr, nullptr, [] { if (confirm_new()) { game::new_game(); return true; } return false; }});
-    run_menu("TinyDeck Keeper", v);
+    run_menu("microDeck Keeper", v);
     W.paused = was;
     game::save();
 }

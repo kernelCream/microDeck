@@ -534,8 +534,8 @@ void draw_info(Gfx &g)
     snprintf(t, sizeof t, "%d%% %.1f fps", st.speed, st.fps);
     row("Speed", t);
     emu::LinkStats ls = emu::link_stats();
-    if (ls.linked) snprintf(t, sizeof t, "CYD %.0f fps, %d ms, %d MHz", ls.cyd_shown, ls.frame_ms, ls.panel_mhz);
-    else snprintf(t, sizeof t, "%s", emu::lost() ? "CYD lost: game here" : "this one only");
+    if (ls.linked) snprintf(t, sizeof t, "Core 2 %.0f fps, %d ms, %d MHz", ls.cyd_shown, ls.frame_ms, ls.panel_mhz);
+    else snprintf(t, sizeof t, "%s", emu::lost() ? "Core 2 lost: game here" : "this one only");
     row("Screen", t);
     if (st.errors) { snprintf(t, sizeof t, "%u bad opcodes", (unsigned)st.errors); row("Errors", t); }
 }
@@ -603,7 +603,7 @@ void draw_game(Gfx &g)
     row("Played", t);
     if (ls.linked) {
         snprintf(t, sizeof t, "%d ms", ls.frame_ms);
-        row("CYD frame", t);
+        row("Core 2 frame", t);
         row("Link", ls.resyncs > 1 ? "in step (re-synced)" : "in step");
     }
     row("Core", emu::is_cgb() ? "Color" : "Game Boy");

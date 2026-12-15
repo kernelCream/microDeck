@@ -507,7 +507,7 @@ static void build_part(WPage &pg, int k)
         if (!ad::page_range(AX.id, from, to, raw) || raw.empty()) message_page(pg, "Not found", "This lesson is missing from the card.");
         else { build_text(pg, raw, from, k, (int)AX.starts.size()); end_page(pg); }
     } catch (const std::bad_alloc &) {
-        message_page(pg, "Too big to show", "This part of the lesson needs more memory than the Cardputer has free. Turn the page for the next part.");
+        message_page(pg, "Too big to show", "This part of the lesson needs more memory than Core 1 has free. Turn the page for the next part.");
     }
     pg.page = AX.id;
     pg.part = k;
@@ -664,7 +664,7 @@ static void build_course_page(WPage &pg, const ad::Book &b)
     }
     if (b.chapters.size() > 120) {
         Para q = para(S_FOOTER);
-        put(q, "... and " + std::to_string(b.chapters.size() - 120) + " more on the Cardputer's list.", 0);
+        put(q, "... and " + std::to_string(b.chapters.size() - 120) + " more on Core 1's list.", 0);
         push_para(pg, q);
     }
     end_page(pg);

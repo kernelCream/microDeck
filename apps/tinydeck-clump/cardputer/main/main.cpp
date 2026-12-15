@@ -530,7 +530,7 @@ static void draw_play(float t)
         ui::rrect(sf, x0, 124, std::max(6, (int)(96 * S.charge)), 8, 4, S.charge > 0.9f ? 0xFFE040 : 0xFF9040);
     }
     if (SAVE.stats) { snprintf(b, sizeof b, "%dfps %dt %dK", s_cyd_fps, s_cyd_tris * 32, s_cyd_heap); ui::text(sf, 2, 133, b, 0x70FF70, 0); }
-    if (ms() - s_cyd_heard > 3000) ui::text(sf, 2, 133, "CYD? (the 3D view is there)", 0xFF9080, 0);
+    if (ms() - s_cyd_heard > 3000) ui::text(sf, 2, 133, "Core 2? (the 3D view is there)", 0xFF9080, 0);
 }
 
 static void draw_screen(float t)
@@ -547,12 +547,12 @@ static void draw_screen(float t)
                 ui::text_c(sf, 70, 98, b, 0xA0B4D0, 0);
                 for (int k = 0; k < NLEVELS; k++) for (int s = 0; s < 3; s++) ui::star(sf, 24 + k * 30 + s * 8, 112, 3, s < SAVE.stars[k] ? 0xFFD040 : 0x404858);
                 menu(TITLE_MENU, 5, s_menu, 134, 8, 102, 24);
-                if (ms() - s_cyd_heard > 3000) ui::text(sf, 4, 132, "waiting for the CYD...", 0xFF9080, 0);
+                if (ms() - s_cyd_heard > 3000) ui::text(sf, 4, 132, "waiting for Core 2...", 0xFF9080, 0);
                 else if (s_cyd_dbg_got) {
                     // the CYD's own report: how its last start ended (reset reason / last step), boots, memory
                     static const char *const RR[] = {"?", "power", "ext", "sw", "PANIC", "INT WDT", "TASK WDT", "WDT", "sleep", "BROWNOUT", "sdio", "usb", "jtag", "efuse", "pwr glitch", "cpu lock"};
                     int rr = s_cyd_dbg[0] < 16 ? s_cyd_dbg[0] : 0;
-                    snprintf(b, sizeof b, "CYD: %s@%u  boot %u  %uK free  t%u p%u", RR[rr], s_cyd_dbg[1], (unsigned)(s_cyd_dbg[2] | s_cyd_dbg[3] << 8),
+                    snprintf(b, sizeof b, "Core 2: %s@%u  boot %u  %uK free  t%u p%u", RR[rr], s_cyd_dbg[1], (unsigned)(s_cyd_dbg[2] | s_cyd_dbg[3] << 8),
                              (unsigned)(s_cyd_dbg[4] | s_cyd_dbg[5] << 8), (unsigned)(s_cyd_dbg[6] | s_cyd_dbg[7] << 8), (unsigned)(s_cyd_dbg[8] | s_cyd_dbg[9] << 8));
                     ui::text(sf, 4, 132, b, rr == 4 || rr == 5 || rr == 6 || rr == 7 || rr == 9 ? 0xFF7060 : 0x90E0A0, 0);
                 }
@@ -634,7 +634,7 @@ static void draw_screen(float t)
             case SC_SETTINGS: {
                 backdrop(0x1C2640, 0x0E1420);
                 ui::text(sf, 8, 16, "Settings", 0xFFD040, 2);
-                const char *names[5] = {"Volume", "Music", "Brightness", "CYD stats", "Done"};
+                const char *names[5] = {"Volume", "Music", "Brightness", "Core 2 stats", "Done"};
                 for (int i = 0; i < 5; i++) {
                     int y = 22 + i * 21;
                     if (i == s_menu) ui::rrect(sf, 4, y, 232, 19, 6, 0xFFD040);

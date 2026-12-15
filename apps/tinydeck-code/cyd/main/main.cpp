@@ -71,6 +71,12 @@ static void s3_put(const char *key, uint8_t v)
     if (nvs_open("cyds3", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, key, v); nvs_commit(h); nvs_close(h); }
 }
 static bool s_swap, s_swap_saved;   // the link's two pins the other way round (Home keeps the way that worked)
+#if CONFIG_IDF_TARGET_ESP32S3
+static int s_baud = 5000000;        // the CYD-S3's link speed (cyds3::LINK_BAUD); 2 Mbaud while trying for an older Core 1 half
+static int s_tries;
+#else
+static const int s_baud = CD_BAUD;
+#endif
 #endif
 
 // ---------------------------------------------------------------- the link
@@ -90,7 +96,7 @@ static void link_init()
     periph_module_reset(PERIPH_UART0_MODULE);
     periph_module_enable(PERIPH_UART0_MODULE);
     uart_config_t uc = {};
-    uc.baud_rate = CD_BAUD;
+    uc.baud_rate = s_baud;
     uc.data_bits = UART_DATA_8_BITS;
     uc.parity = UART_PARITY_DISABLE;
     uc.stop_bits = UART_STOP_BITS_1;
@@ -104,7 +110,7 @@ static void link_init()
 #else
     uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 #endif
-    uart_set_baudrate(PORT, CD_BAUD);
+    uart_set_baudrate(PORT, s_baud);
 }
 
 static VModel M;
@@ -324,7 +330,10 @@ extern "C" void app_main()
             frames_at = now;
             xSemaphoreTake(s_tx, portMAX_DELAY);
 #if CONFIG_IDF_TARGET_ESP32S3
-            if (!s_swap_saved) s_swap = !s_swap;   // never heard: maybe the wires are the other way round
+            if (!s_swap_saved) {   // never heard: maybe the wires are the other way round; after both ways, both at 2 Mbaud
+                s_swap = !s_swap;
+                s_baud = (++s_tries & 2) ? 2000000 : 5000000;
+            }
 #endif
             link_init();
             xSemaphoreGive(s_tx);

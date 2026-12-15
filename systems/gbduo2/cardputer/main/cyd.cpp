@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "gl.h"
 #include "leader.h"
+#include "home.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_timer.h"
@@ -272,7 +273,7 @@ bool uart_up()
 {
     if (s_uart) return true;
     uart_config_t cfg = {};
-    cfg.baud_rate = CYD_BAUD;
+    cfg.baud_rate = home::link_baud();
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;

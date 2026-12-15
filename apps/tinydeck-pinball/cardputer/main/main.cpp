@@ -336,7 +336,7 @@ void main_menu()
         game::init(&T);
         return false;
     }});
-    run_menu("TinyDeck Pinball", v);
+    run_menu("microDeck Pinball", v);
     game::save_settings();
     leave_menu();
     game::pause(was);

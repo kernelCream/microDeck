@@ -5,6 +5,7 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -32,6 +33,14 @@ void task(void *)
 }  // namespace
 
 bool present() { return partition() != nullptr; }
+
+int link_baud()
+{
+    nvs_handle_t h;
+    uint8_t kind = 0;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    return kind == 2 ? 5000000 : 2000000;
+}
 
 void start()
 {

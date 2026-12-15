@@ -433,7 +433,7 @@ void setup()
 {
     setCpuFrequencyMhz(240);
 #ifdef CYD_S3
-    s3link.begin(Serial, NL_BAUD, 16384);   // the UART connector, the way round that worked last time
+    s3link.begin(Serial, cyds3::LINK_BAUD, 16384);   // the UART connector, the way round that worked last time
     cyds3::begin(tft, 160);                 // the maker's panel set-up, this panel's VCOM, the right way up
 #else
     Serial.setRxBufferSize(16384);
@@ -469,7 +469,7 @@ void loop()
     // nobody there: ask again
     if ((!s_have_state || now - s_heard > 1500) && now - s_req_at > 500) { s_req_at = now; send(NL_REQ, nullptr, 0); }
 #ifdef CYD_S3
-    if (!s_have_state) s3link.try_other(Serial, NL_BAUD);   // nothing heard yet: maybe the wires are the other way round
+    if (!s_have_state) s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
 #endif
     check_open();
     // the glide after a drag

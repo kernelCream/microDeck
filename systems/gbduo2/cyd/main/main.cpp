@@ -44,6 +44,7 @@ static inline uint32_t ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
 // The UART connector's two data pins, either way round: the way that worked last time (Home keeps it), then,
 // while nothing comes, the other way every 1.5 s; the way that works is kept.
 static bool s_swapped, s_heard, s_saved;
+static int s_baud = 5000000, s_tries;   // the CYD-S3's link speed; after both ways round, both at 2 Mbaud (an older Core 1 half)
 static uint32_t s_pins_at;
 // for the USB log: what the link brought, and what went wrong with it
 static QueueHandle_t s_uart_q;
@@ -71,6 +72,8 @@ static void link_try_other()
 {
     if (s_heard || ms() - s_pins_at < 1500) return;
     s_swapped = !s_swapped;
+    s_baud = (++s_tries & 2) ? 2000000 : 5000000;
+    uart_set_baudrate(PORT, s_baud);
     link_pins();
 }
 #endif
@@ -84,7 +87,11 @@ static void link_init()
     periph_module_reset(PERIPH_UART0_MODULE);
     periph_module_enable(PERIPH_UART0_MODULE);
     uart_config_t uc = {};
+#if CONFIG_IDF_TARGET_ESP32S3
+    uc.baud_rate = s_baud;
+#else
     uc.baud_rate = GL_BAUD;
+#endif
     uc.data_bits = UART_DATA_8_BITS;
     uc.parity = UART_PARITY_DISABLE;
     uc.stop_bits = UART_STOP_BITS_1;

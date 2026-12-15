@@ -99,7 +99,7 @@ static void link_start()
     s_tx = xSemaphoreCreateMutex();
     s_in = xQueueCreate(16, sizeof(In));
     uart_config_t cfg = {};
-    cfg.baud_rate = NL_BAUD;
+    cfg.baud_rate = tdk_link_baud();   // 5 Mbaud to a CYD-S3, 2 to the classic CYD
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;

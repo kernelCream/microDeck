@@ -432,7 +432,7 @@ static void out_of_memory(WPage &pg)
     put(q, "Too big to show", 0);
     push_para(pg, q);
     Para d = para(S_BODY);
-    put(d, "This part of the article needs more memory than the Cardputer has free. Scroll on for the next part.", 0);
+    put(d, "This part of the article needs more memory than Core 1 has free. Scroll on for the next part.", 0);
     push_para(pg, d);
     end_page(pg);
 }
@@ -1037,7 +1037,7 @@ static void draw_list()
 static void draw_settings()
 {
     header_bar("Settings", nullptr, gfx::B);
-    const char *L[3] = {"Text size on the CYD", "CYD brightness", "Clear the history"};
+    const char *L[3] = {"Text size on Core 2", "Core 2 brightness", "Clear the history"};
     list_rows(19, 123, 16, 3, [&L](int i, int y, bool sel) {
         text(8, y + 11, L[i], C(col::TEXT), gfx::S);
         char b[16];
@@ -1189,7 +1189,7 @@ static void build_ask_page(WPage &pg)
     push_para(pg, d);
     if (AK.log.empty()) {
         Para b = para(S_BODY);
-        put(b, "Type a question on the Cardputer and press Enter. I look for it in the encyclopedia's facts and sentences, "
+        put(b, "Type a question on Core 1 and press Enter. I look for it in the encyclopedia's facts and sentences, "
                "and show the sentence the answer comes from. I can also do sums and convert units.", attr_ask(false, false, 0, 22));
         push_para(pg, b);
         Para h = para(S_H2);
@@ -1346,7 +1346,7 @@ static void ask_run()
     } catch (const std::bad_alloc &) {
         it.a = ask::Answer();
         it.a.kind = ask::K_NONE;
-        it.a.text = "That question needed more memory than the Cardputer has free. Try it in fewer words.";
+        it.a.text = "That question needed more memory than Core 1 has free. Try it in fewer words.";
     }
     it.done = true;
     AK.busy = false;

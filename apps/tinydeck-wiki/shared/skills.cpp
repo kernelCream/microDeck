@@ -281,21 +281,21 @@ static bool chat(const std::string &q, ask::Answer &a)
     if (s == "how are you" || s == "how are you doing" || s == "how s it going" || s == "how do you do")
         return say("Running well on two little chips, thank you. What would you like to know?");
     if (s == "who are you" || s == "what are you" || s == "what is your name" || s == "what s your name" || s == "who made you" || s == "are you an ai")
-        return say("I'm Ask, the TinyDeck's offline helper. I find answers in Simple English Wikipedia on the SD card: no internet and no AI model. "
+        return say("I'm Ask, microDeck's offline helper. I find answers in Simple English Wikipedia on the SD card: no internet and no AI model. "
                    "I'm good at facts (who, what, when, where, how many), sums and unit conversions.");
     if (s == "help" || s == "what can you do" || s == "what can i ask" || s == "what can i ask you" || s == "how does this work" || s == "examples")
         return say("Try: \"what is the capital of Japan\", \"when did World War 2 end\", \"who invented the telephone\", \"how many people live in "
                    "London\", \"what is photosynthesis\", \"12% of 250\", \"30 c in f\", \"5 miles in km\". Ask \"how old is he\" after a question about a person.");
     if (has(s, "time") && (s.find("what time") != std::string::npos || s == "time" || s.find("the time") != std::string::npos))
-        return say("I have no clock I can trust here: the TinyDeck has no battery-backed clock and Ask stays offline.");
+        return say("I have no clock I can trust here: the microDeck has no battery-backed clock and Ask stays offline.");
     if (s.find("what day") != std::string::npos || s.find("today s date") != std::string::npos || s == "date" || s.find("what is the date") != std::string::npos)
-        return say("I can't know today's date: the TinyDeck has no clock that keeps time while it's off, and Ask works offline.");
+        return say("I can't know today's date: the microDeck has no clock that keeps time while it's off, and Ask works offline.");
     if (s.find("weather") != std::string::npos)
         return say("The weather needs the internet, and Ask is offline. I can tell you about climates, though: try \"what is the climate of Spain\".");
     if (s == "joke" || s.find("tell me a joke") != std::string::npos || s.find("a joke") != std::string::npos)
         return say("Why did the ESP32 bring two screens to the party? It wanted to be the life of the display.");
     if (s == "bye" || s == "goodbye" || s == "see you" || s == "good night")
-        return say("Goodbye! Hold G0 for two seconds to go back to the TinyDeck's home.");
+        return say("Goodbye! Hold G0 for two seconds to go back to microDeck Home.");
     return false;
 }
 

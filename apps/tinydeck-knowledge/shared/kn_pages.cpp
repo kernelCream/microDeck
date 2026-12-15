@@ -997,10 +997,10 @@ static ListPage *wiki_home()
     };
     p->about = []() {
         if (!lib::wiki_ok())
-            return std::string("# Encyclopedia\n\nNo encyclopedia on the SD card yet.\n\nMicroKnowledge reads **TinyDeck Wiki's** pack: copy the folder `wiki/simple` "
+            return std::string("# Encyclopedia\n\nNo encyclopedia on the SD card yet.\n\nMicroKnowledge reads **microDeck Wiki's** pack: copy the folder `wiki/simple` "
                                "(made by `tools/mkwiki.py` in tinydeck-wiki from a Wikipedia dump) to the card's top level, as `/wiki/simple`.\n");
         return "# " + lib::wiki_name() + "\n\n*" + lib::thousands(lib::wiki_count()) +
-               " articles, all on the SD card*\n\nType on the Cardputer to search titles. Pick a result and its opening shows here; Enter opens the whole article.\n\n"
+               " articles, all on the SD card*\n\nType on Core 1 to search titles. Pick a result and its opening shows here; Enter opens the whole article.\n\n"
                "## Reading\n\n- `;` `.` scroll, `[` `]` a page\n- `,` `/` pick a link, Enter follows it\n- Tab: contents, related articles, a note about it\n- F saves it\n";
     };
     p->empty = "No encyclopedia on the SD card: see the screen above.";
@@ -1071,7 +1071,7 @@ static ListPage *notes_page(const std::string &folder)
     };
     p->preview = [](const Item &it) { return it.act ? std::string() : preview_of(it.key); };
     p->about = []() {
-        return std::string("# Notes\n\nYour notebook, on the SD card in `/notes` (TinyDeck Notes' folder too).\n\n"
+        return std::string("# Notes\n\nYour notebook, on the SD card in `/notes` (microDeck Notes' folder too).\n\n"
                            "- Write in **Markdown**: `#` headings, `-` lists, `- [ ]` to do, `**bold**`.\n"
                            "- Link to anything with `[[double brackets]]`: an article, a guide, another note.\n"
                            "- The note shows here, formatted, as you type it.\n");

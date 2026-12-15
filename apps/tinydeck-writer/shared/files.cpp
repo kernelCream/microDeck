@@ -383,7 +383,7 @@ static bool html_save(const Doc &d, const std::string &path, std::string *err)
     if (!f) { if (err) *err = "cannot write it"; return false; }
     std::string o = "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>";
     xml_esc(o, d.meta.title.empty() ? std::string("Document") : d.meta.title);
-    o += "</title><meta name=\"generator\" content=\"TinyDeck Writer\">\n<style>body{font-family:'Liberation Serif',serif;max-width:46em;margin:2em auto;padding:0 1em}"
+    o += "</title><meta name=\"generator\" content=\"microDeck Writer\">\n<style>body{font-family:'Liberation Serif',serif;max-width:46em;margin:2em auto;padding:0 1em}"
          "h1,h2,h3,h4,.title,.subtitle{font-family:'Liberation Sans',sans-serif}table{border-collapse:collapse}td{border:1px solid #000;padding:.2em .4em;vertical-align:top}"
          "pre{font-family:'Liberation Mono',monospace}</style></head><body>\n";
     bool ok = true;

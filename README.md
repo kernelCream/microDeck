@@ -53,14 +53,16 @@ what is left out, which of it is already on the deck's SD card, and what a new P
  │  draws its own view of each page │  UART link │  pages, keyboard, sound, SD card │
  │  touch → events                  │◄──────────►│  Wi-Fi/BLE, IR, SSH, the logic   │
  │  2nd Wi-Fi radio                 │  5 Mbaud   │  installs SD apps on both cores  │
- │  PSRAM: whole frames, app images │ (2 in apps)│                                  │
+ │  PSRAM: whole frames, app images │ (apps too) │                                  │
  │  slots: maps notes app0..app2    │            │  slots: maps notes sd            │
  └──────────────────────────────────┘            └──────────────────────────────────┘
 ```
 
 - **The link.** Core 1's G3/G4 to Core 2's UART connector. Home starts at 2 Mbaud and moves to
   **5 Mbaud** once Core 2 says it is a CYD-S3 (`L_BAUD`); it falls back to 2 Mbaud if frames don't hold.
-  Apps run at 2 Mbaud. Frames: `A5 <protocol> | type | len (LE16) | payload | CRC16-CCITT` (table CRC).
+  **Apps run at 5 Mbaud too**: as Home starts an app it writes which top screen it saw (NVS `tdk`/`cydkind`,
+  2 = CYD-S3), the app's Core 1 half reads it with `tdk_link_baud()` and its Core 2 half uses
+  `cyds3::LINK_BAUD`. Frames: `A5 <protocol> | type | len (LE16) | payload | CRC16-CCITT` (table CRC).
 - **No pixels cross the link in Home.** Core 1 sends small state messages (the page, the selection,
   status, readings) and Core 2 draws its own, richer view. Most pages are re-sent 5 times a second;
   live readings (the Level) go every frame (`Page::sync_every()`).
@@ -77,6 +79,37 @@ what is left out, which of it is already on the deck's SD card, and what a new P
 - **The install screens** (`shared/view_install.h`): a dial for each core on its own screen, and while
   Core 2's half is on its way the data is seen leaving Core 1's screen and arriving in Core 2's, lined
   up across the real gap between the screens (the fit set in Rollaway).
+- **Home's Level** (Settings → Level) is the version from the laptop: Core 1 sends the reading every frame and
+  Core 2 draws it as it arrives. The desktop's pitch gliding and pitch sign flip were not kept.
+
+### Rules for every app (whichever machine builds it)
+
+The same infrastructure on every build machine. Before calling a port done, check each point:
+
+1. **Two halves, two names.** `cardputer/` is Core 1's half (ESP-IDF 5.5.2), `cyd/` is Core 2's
+   (PlatformIO `env:cyd-s3`, or ESP-IDF `./build.sh s3` → `build_s3/`), `shared/` holds the protocol and the code
+   both use. Anything a user sees says **Core 1** (bottom) and **Core 2** (top), and **microDeck**: never
+   "Cardputer", "CYD" or "TinyDeck". Code, logs and folder names may keep the old names.
+2. **The link at 5 Mbaud.** Core 1: `cfg.baud_rate = tdk_link_baud();` from `tdk_return.h` (5 Mbaud when Home
+   saw a CYD-S3, 2 Mbaud for the classic CYD). Core 2: `s3link.begin(Serial, cyds3::LINK_BAUD, rxbuf)` and,
+   while nothing has been heard, `s3link.try_other(Serial, cyds3::LINK_BAUD)` (Arduino,
+   `boards/cyd_s3_board.h`), or `cyds3::link_pins/link_heard/link_try_other/link_baud` (ESP-IDF,
+   `boards/cyd_s3_idf.h`). Both try the wires the other way round, then 2 Mbaud, so an old half still links.
+3. **`tdk_return.h`.** Every Core 1 half carries a copy of `home/tinydeck-home/shared/tdk_return.h` (hold G0 2 s →
+   both cores go home; the link speed). Copy the newest one in when it changes; a few apps add a hook
+   (Notes/Maps/MicroAI/MicroKnowledge `tdk_before_home`, Writer/Wiki/Academy `tdk_home_req`), keep those lines.
+   Every app calls `esp_ota_mark_app_valid_cancel_rollback()` at startup.
+4. **Core 2's screen.** Use `cyds3::begin()` / `cyds3::landscape()` (or `cyd_s3_idf.cpp` under the same `lcd::`
+   calls): the IPS panel's VCOM, colours inverted, turned 180 when Home holds the deck that way. Whole frames
+   go out in step with the panel's refresh (`cyds3::measure_refresh` + `send_turned` / `Pusher`; built into
+   `cyd_s3_idf.cpp`): no tearing. Keep Core 2 snappy.
+5. **Touch.** Everything on Core 2 works with a finger: large targets, no calibration on the S3.
+6. **Look.** Clean Apple/Google style, grayscale until selected, no rings or pills.
+7. **Install path.** `home/tinydeck-home/tools/sdapps.py` packs `cardputer.bin`, `cyd-s3.bin` (the `S3` table) and
+   `info.txt`; `tools/push.py release/sdcard` sends them to the card over USB while Home runs. Home installs
+   them with the streamed install above. Never flash an app over Home's `factory` slot.
+8. **Test on the PC first** (`tools/host`), then on the deck. Run `tools/which.sh` before every flash: both cores
+   are ESP32-S3s on `/dev/ttyACM*`.
 
 ---
 
@@ -306,8 +339,8 @@ python3 home/tinydeck-home/tools/push.py home/tinydeck-home/release/sdcard /dev/
 
 ### Two chips, one device
 
-- **The link.** Cardputer G3/G4 ↔ the CYD's UART0, at 2,000,000 baud in apps (5,000,000 in Home on
-  Core 2 = CYD-S3; see *Architecture* above). Frames are
+- **The link.** Cardputer G3/G4 ↔ the CYD's UART0, at 5,000,000 baud with the CYD-S3 (Home and apps),
+  2,000,000 with the classic CYD; see *Architecture* above. Frames are
   `A5 <protocol> | type | len (LE16) | payload | CRC16-CCITT`. Each program has its own protocol
   byte, so a firmware ignores frames meant for another. Home's protocol is in
   `home/tinydeck-home/shared/link.h`.
@@ -409,35 +442,37 @@ CYD's touch calibration.
 | dark116 | `systems/dark116` | The Unix-like OS. |
 | GBDuo 2 | `systems/gbduo2` | Game Boy / Color, with guides, maps and live game values on the Cardputer. |
 
-### Ported to the CYD-S3
+### Port status (2026-12-14)
 
-The apps with a top half for the CYD-S3 (`cyd-s3.bin` in their SD folder; `S3` in
-`home/tinydeck-home/tools/sdapps.py`). Everything on the top screen is made for touch; the Cardputer keeps
-the keyboard. The others still run their classic-CYD half only.
+The same on both build machines: what each app has on the microDeck (Core 2 = CYD-S3). **Core 2 half**: a
+`cyd-s3.bin` in its SD folder (`S3` table in `home/tinydeck-home/tools/sdapps.py`); an app without one runs on Core 1
+alone. **5 Mbaud**: the link at the CYD-S3's speed (rule 2 above). **In step**: whole frames sent in step with the
+panel's refresh (rule 4); the others still push LovyanGFX bands as they are drawn.
 
-**Ported on the desktop PC** (WSL2 build machine, since 2026-12-12):
+| App | Core 2 half | Ported on | 5 Mbaud | In step | Core 2's build |
+|---|---|---|---|---|---|
+| Maps | yes: vector map, trails, camps, hike HUD, GPS | laptop, then desktop (trails, GPS) | yes | – | `cyd/` pio `cyd-s3` |
+| Notes | touch list, note, editor | desktop | yes | – | pio `cyd-s3` |
+| Etsy | touch views; taps reach Core 1 as its keys | desktop | yes | – | pio `cyd-s3` |
+| MicroAI | New / Again / Stop, jump to the end, fling scrolling | desktop | yes | yes | pio `cyd-s3` |
+| Keeper | whole frames, the state at 40 Hz | desktop | yes | yes | pio `cyd-s3` |
+| Sky | its own touch UI: drag, pinch, tap to pick, Up now, Layers, Time; GPS fix and place | desktop | yes | – | `cyd/s3/`, pio `cyd-s3` |
+| GPS | new, Core 2 only: the satellites' sky plot, compass | desktop | yes | – | pio `cyd-s3` |
+| Suncoast | touch stick, ACT / RUN / HORN / CAM | desktop | yes | yes | IDF `./build.sh s3` |
+| Academy | touch, no calibration | desktop | yes | yes | IDF `./build.sh s3` |
+| Umbra | two fingers: hold a crate, tap to shoot or flip a lever | desktop | yes | yes | IDF `./build.sh s3` |
+| GBDuo 2 | the game, in lockstep; cartridges in Home's flash | desktop | yes | yes | IDF `cyd/build.sh s3` |
+| Rally | the 3D stage, touch | laptop | yes | – | pio `cyd-s3` |
+| Flight | the 3D view and instruments | laptop | yes | – | pio `cyd-s3` |
+| Groove | touch pads | laptop | yes | – | pio `cyd-s3` |
+| Code | the editor, Lua's `scr.*` | laptop | yes | – | IDF `./build.sh s3` |
+| Pinball | the upper table, touch flippers | laptop | yes | – | pio `cyd-s3` |
+| Rollaway | the marble's top screen | laptop | yes | – | pio `cyd-s3` |
+| Clump, Curbside, MicroKnowledge, Tilt, Wiki / Ask, Writer, Aquarium, dark116, SnakeByte | not yet: Core 1 only | | | | |
 
-| App | On the CYD-S3 |
-|---|---|
-| Notes | Touch list, note and editor. |
-| Etsy | Touch views; taps reach the Cardputer as its keys. |
-| GBDuo 2 | ESP-IDF; the IPS panel, FT6336 touch, cartridges in Home's flash, frames sent in step with the panel's refresh. |
-| MicroAI | New / Again / Stop buttons, jump to the end, fling scrolling. |
-| Keeper | Whole frames pushed to the panel, the state at 40 Hz. |
-| Sky | Its own touch UI (`cyd/s3/`, PlatformIO): drag to look, pinch or double tap to zoom, tap to pick, Up now, Layers, Time; the GPS fix and place in the corner. The Cardputer half reads a GPS module on the Grove port for the place and the clock. |
-| Suncoast | Touch stick and ACT / RUN / HORN / CAM buttons. |
-| Academy | Touch as on the classic CYD, without calibration. |
-| Umbra | Two fingers: hold a crate with one, tap with the other to shoot or flip a lever. |
-| GPS | New, CYD-S3 only: the satellites' sky plot; a tap for the compass and more. |
-| Maps (trails, GPS) | The trail list (paged, near you or near the map), trail card, hike HUD and stats. |
-
-Suncoast, Academy and Umbra (and Sky's ESP-IDF half, `cyd/build.sh s3`, no longer the one packed) are ESP-IDF apps: on the S3 they share `home/tinydeck-home/boards/cyd_s3_idf.cpp`,
-which takes the place of `ili9341.cpp` under the same `lcd::` calls (plus `cyds3::touch_*` and `link_*`);
-`cyd/build.sh s3` builds them into `build_s3/`. The link runs at 5 Mbaud on the S3 (Home tells the Cardputer
-half which top screen it has, in NVS `tdk`/`cydkind`).
-
-**Ported earlier** (on the first build machine, before 2026-12-12): Maps, Rally, Flight, Groove, Code, Pinball,
-Rollaway.
+The ESP-IDF Core 2 halves (Suncoast, Academy, Umbra, Sky's older `cyd/main`) share
+`home/tinydeck-home/boards/cyd_s3_idf.cpp`, which takes the place of `ili9341.cpp` under the same `lcd::` calls
+(plus `cyds3::touch_*` and `link_*`). Sky is packed from `cyd/s3/` (PlatformIO), not from `cyd/build.sh s3`.
 
 ---
 

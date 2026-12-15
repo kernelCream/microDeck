@@ -305,7 +305,7 @@ static void render_task(void *)
         if (built != s_level_loaded) { render_level(R, &game::lv); built = s_level_loaded; }
         render_frame(R, s, dt, nullptr);
         xSemaphoreGive(s_level_mux);
-        if (s.mode == M_TITLE && !wire::connected()) draw_text(R, 2, 59, "CYD not connected", 0xF9A6);
+        if (s.mode == M_TITLE && !wire::connected()) draw_text(R, 2, 59, "Core 2 not connected", 0xF9A6);
         if (s.mode == M_TITLE && wire::cyd_diag[3] == 0 && wire::cyd_diag[0]) {   // the CYD hears us but takes nothing
             char b[48];
             snprintf(b, sizeof b, "cyd rx %u ok %u st %u", wire::cyd_diag[0], wire::cyd_diag[2], wire::cyd_diag[3]);

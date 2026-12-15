@@ -338,7 +338,7 @@ static void waiting_screen(uint32_t t)
     R.lv = nullptr;
     render_frame(R, s, 0.03f, nullptr);
     R.lv = keep;
-    draw_text(R, 80 - text_width("waiting for the Cardputer") / 2, 92, "waiting for the Cardputer", 0x8410);
+    draw_text(R, 80 - text_width("waiting for Core 1") / 2, 92, "waiting for Core 1", 0x8410);
     char b[64];
     snprintf(b, sizeof b, "rx %lu  starts %lu  ok %lu", (unsigned long)d_bytes, (unsigned long)d_starts, (unsigned long)d_frames);
     draw_text(R, 80 - text_width(b) / 2, 103, b, 0x6B4D);

@@ -107,7 +107,7 @@ void draw_home(Gfx &g)
     const gv_quest_t &Q = quest::state();
     g.fill(0, 0, LCD_W, LCD_H, col::BG);
     draw_beep(g, 10, 30, 0, false);
-    g.text(82, 8, "TinyDeck", &F::Font2, col::DIM);
+    g.text(82, 8, "microDeck", &F::Font2, col::DIM);
     g.text(82, 22, "GROOVE", &F::FreeSansBold9pt7b, 0x7C1F);
     static const char *const items[3] = {"Beat Quest", "Copy That Beat", "Studio"};
     char sub[3][24];

@@ -82,7 +82,7 @@ static void linkTask(void *)
         }
         if (s_linked && millis() - s_heard > 3000) s_linked = false;
         if (!s_linked) {
-            s3link.try_other(Serial, PB_BAUD);   // nothing heard yet: maybe the wires are the other way round
+            s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
             if (millis() - lastReq > 500) { lastReq = millis(); send(PB_REQ, nullptr, 0); }
         }
         if (!n) vTaskDelay(1);
@@ -381,7 +381,7 @@ static void poll_touch()
 void setup()
 {
     setCpuFrequencyMhz(240);
-    s3link.begin(Serial, PB_BAUD, 4096);
+    s3link.begin(Serial, cyds3::LINK_BAUD, 4096);
     cyds3::begin(tft, 190);
     for (auto &b : s_buf) b = (uint16_t *)heap_caps_malloc(BUFPX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_dmdspr.setColorDepth(8);

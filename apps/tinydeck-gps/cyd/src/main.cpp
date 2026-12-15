@@ -291,7 +291,7 @@ static void draw()
     text(12, 9, "GPS", &F::DejaVu12, col::TEXT);
     if (!have) {
         text(160, 110, "GPS", &F::DejaVu18, col::TEXT, lgfx::middle_center);
-        text(160, 136, "waiting for the Cardputer...", &F::DejaVu12, col::DIM, lgfx::middle_center);
+        text(160, 136, "waiting for Core 1...", &F::DejaVu12, col::DIM, lgfx::middle_center);
         return;
     }
     if (page == P_COMPASS) text(308, 11, "compass   tap for more", &F::DejaVu9, col::FAINT, lgfx::top_right);
@@ -362,7 +362,7 @@ static void draw()
 void setup()
 {
     setCpuFrequencyMhz(240);
-    s3link.begin(Serial, GL_BAUD, 4096);
+    s3link.begin(Serial, cyds3::LINK_BAUD, 4096);
     cyds3::begin(tft, 190);
     spr.setColorDepth(16);
     spr.setPsram(true);
@@ -382,7 +382,7 @@ void loop()
     down = d;
     if (!have || millis() - heard_at > 3000) {
         if (have) { have = false; dirty = true; }   // the Cardputer went quiet
-        s3link.try_other(Serial, GL_BAUD);   // nothing heard yet: maybe the wires are the other way round
+        s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
         if (millis() - last_req > 400) { last_req = millis(); send(GL_REQ); }
     }
     if (dirty && millis() - last_draw > (page == P_COMPASS ? 40u : 100u)) {

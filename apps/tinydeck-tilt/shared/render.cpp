@@ -511,7 +511,7 @@ void render_banner(const Scene &sc, uint16_t *out, int W, int H, int y0, int y1,
         float p = 0.5f + 0.5f * sinf(sc.t * 2);
         darken(b, 0, H / 2 - 44, W, 70, 120);
         centre(H / 2 - 6, "TILT WORLDS", scale(C(th.c.accent), 300 + (int)(p * 120)), 2, 3);
-        centre(H / 2 + 16, "tilt the TinyDeck to roll the marble", C(0xE0E0E0), 0, 1);
+        centre(H / 2 + 16, "tilt the microDeck to roll the marble", C(0xE0E0E0), 0, 1);
         if (fmodf(sc.t, 1.2f) < 0.8f) centre(H - 14, "Enter: play", C(0xFFFFFF), 2, 1);
     } else if (s.mode == MODE_SELECT) {
         darken(b, 0, H - 46, W, 46, 90);

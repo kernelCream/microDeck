@@ -291,8 +291,8 @@ static void waiting_frame(SkyFrame &f, uint32_t now)
         Lab &l = f.lab[f.nlab++];
         l.x = (int16_t)x; l.y = (int16_t)y; l.txt = t; l.col = col; l.font = (uint8_t)font; l.shadow = 1;
     };
-    lab(104, 112, "TinyDeck Sky", 0xFFFF, 2);
-    lab(86, 134, "waiting for the Cardputer", 0x9CF3, 1);
+    lab(104, 112, "microDeck Sky", 0xFFFF, 2);
+    lab(86, 134, "waiting for Core 1", 0x9CF3, 1);
 }
 
 extern "C" void app_main()

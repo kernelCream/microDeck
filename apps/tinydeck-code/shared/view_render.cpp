@@ -647,7 +647,7 @@ static void draw_welcome(const VModel &m, const Band &b)
     for (int k = 0; k < 3; k++) {
         fill(b, lx - 58 + k, ly - 34 + k * 0, 3, 68, C(0x262626));
     }
-    ui_text(b, 22, 52, "TinyDeck Code", C(0xE0E0E0), 1);
+    ui_text(b, 22, 52, "microDeck Code", C(0xE0E0E0), 1);
     ui_text(b, 22, 68, "Editing evolved, pocket sized", C(UI_TEXT_DIM), 0);
     ui_text(b, 22, 90, "Start", C(0xE0E0E0), 2);
     // tap one, or use its keys
@@ -662,7 +662,7 @@ static void draw_welcome(const VModel &m, const Band &b)
     }
     ui_text(b, 212, 112, "Lua 5.4: programs", C(UI_TEXT_DIM), 0);
     ui_text(b, 212, 126, "draw on this screen", C(UI_TEXT_DIM), 0);
-    ui_text(b, 212, 140, "and the Cardputer's.", C(UI_TEXT_DIM), 0);
+    ui_text(b, 212, 140, "and Core 1's.", C(UI_TEXT_DIM), 0);
     ui_text(b, 212, 162, "\x8f runs, \x90 stops", C(UI_TEXT_DIM), 0);
 }
 

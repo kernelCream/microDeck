@@ -1165,7 +1165,7 @@ void init()
     A.doc.clear();
     if (!plat::card()) notify("No SD card: documents cannot be saved", 2, 5000);
     else if (!offer_recovery() && A.reopen && !A.recent.empty() && exists(A.recent[0])) cmd_open_path(A.recent[0]);
-    if (A.msg.empty()) notify("TinyDeck Writer: Opt opens the menus", 0, 3000);
+    if (A.msg.empty()) notify("microDeck Writer: Opt opens the menus", 0, 3000);
     A.last_version = A.doc.version;
     mark_view();
 }

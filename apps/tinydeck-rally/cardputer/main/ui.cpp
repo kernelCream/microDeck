@@ -235,7 +235,7 @@ void render()
             g.text(RX, 130, "DMG", &F::Font0, col::DIM, lgfx::middle_left);
             g.fill(RX + 22, 127, (int)(c.damage * 50), 5, c.damage > 0.6f ? col::RED : col::ORA);
         }
-        if (!wire::connected()) g.text(LCD_W - 3, 130, "no CYD", &F::Font0, col::RED, lgfx::middle_right);
+        if (!wire::connected()) g.text(LCD_W - 3, 130, "no Core 2", &F::Font0, col::RED, lgfx::middle_right);
         else if (cyd_fps >= 0) { snprintf(b, sizeof b, "%d fps", cyd_fps); g.text(LCD_W - 3, 130, b, &F::Font0, col::FAINT, lgfx::middle_right); }
         if (paused) {
             g.round(60, 50, 120, 34, 6, 0x0000);

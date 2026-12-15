@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Packs the TinyDeck's SD-card apps: release/sdcard/tinydeck/apps/<Name>/{cardputer.bin, cyd.bin, cyd-s3.bin, info.txt}
 (cyd.bin: the classic CYD's half; cyd-s3.bin: the CYD-S3's, for the apps ported to it).
-Since 2026-12-11 Flight, Groove and SnakeByte are SD apps too: their Cardputer images are the ones that were in
-the flash (release/builtin/, taken from the backup of 2026-12-11).
+Since 2026-12-11 Flight, Groove and SnakeByte are SD apps too. SnakeByte's Cardputer image is the one that was in
+the flash (release/builtin/); Flight and Groove are built from source again (2026-12-14, for the 5 Mbaud link).
 Copy release/sdcard/ onto the card (or send it over USB: tools/push.py release/sdcard)."""
 import os, shutil
 D = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))   # the microDeck folder
@@ -26,8 +26,8 @@ APPS = [
     ('MicroAI', 'Ask Claude or your own model; answers on the big screen', D + '/apps/tinydeck-microai/cardputer/build/microai.bin', D + '/apps/tinydeck-microai/cyd/.pio/build/cyd/firmware.bin'),
     ('MicroKnowledge', 'An offline library: encyclopedia, notes, courses, guides, flash cards', D + '/apps/tinydeck-knowledge/cardputer/build/knowledge.bin', D + '/apps/tinydeck-knowledge/cyd/.pio/build/cyd/firmware.bin'),
     ('Curbside', 'Parking, with real physics: twenty lots to master', D + '/apps/tinydeck-curbside/cardputer/build/curbside.bin', D + '/apps/tinydeck-curbside/cyd/build/curbside_cyd.bin'),
-    ('Flight', 'Cessna 172 simulator', D + '/home/tinydeck-home/release/builtin/flight.bin', D + '/apps/tinydeck-flight/cyd/.pio/build/cyd/firmware.bin'),
-    ('Groove', 'Groovebox + Beat Quest', D + '/home/tinydeck-home/release/builtin/groove.bin', D + '/apps/tinydeck-groove/cyd/.pio/build/cyd/firmware.bin'),
+    ('Flight', 'Cessna 172 simulator', D + '/apps/tinydeck-flight/cardputer/build/tinydeck_flight.bin', D + '/apps/tinydeck-flight/cyd/.pio/build/cyd/firmware.bin'),
+    ('Groove', 'Groovebox + Beat Quest', D + '/apps/tinydeck-groove/cardputer/build/tinydeck_groove.bin', D + '/apps/tinydeck-groove/cyd/.pio/build/cyd/firmware.bin'),
     ('Rollaway', 'A marble that rolls between the screens', D + '/apps/tinydeck-rollaway/cardputer/build/rollaway.bin', ''),
     ('SnakeByte', 'Learn Python', D + '/home/tinydeck-home/release/builtin/snakebyte.bin', D + '/systems/cyd-mirror/.pio/build/cyd-p1/firmware.bin'),
     ('Academy', 'Thousands of free courses, offline', D + '/apps/tinydeck-academy/cardputer/build/academy.bin', D + '/apps/tinydeck-academy/cyd/build/academy_cyd.bin'),

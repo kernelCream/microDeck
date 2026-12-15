@@ -9,8 +9,26 @@
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+// The link's speed. Home writes which top screen it saw (NVS "tdk"/"cydkind", 2 = a CYD-S3) as it starts an
+// app; the app's Core 1 half then runs the link at the speed its Core 2 half uses: 5 Mbaud on the CYD-S3
+// (cyds3::LINK_BAUD), 2 Mbaud on the classic CYD.
+#define TDK_BAUD_CLASSIC 2000000
+#define TDK_BAUD_S3 5000000
+static inline bool tdk_core2_is_s3(void)
+{
+    nvs_handle_t h;
+    esp_err_t e = nvs_open("tdk", NVS_READONLY, &h);
+    if (e == ESP_ERR_NVS_NOT_INITIALIZED && nvs_flash_init() == ESP_OK) e = nvs_open("tdk", NVS_READONLY, &h);
+    uint8_t kind = 0;
+    if (e == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    return kind == 2;
+}
+static inline int tdk_link_baud(void) { return tdk_core2_is_s3() ? TDK_BAUD_S3 : TDK_BAUD_CLASSIC; }
 
 static inline const esp_partition_t *tdk_home_partition()
 {

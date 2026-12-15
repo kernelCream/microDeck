@@ -7,6 +7,7 @@
 
 namespace home {
 bool present();   // Home is on this chip (we run from one of its slots)
+int link_baud();  // the link's speed: 5 Mbaud to a CYD-S3, 2 to the classic CYD (Home says which: NVS "tdk"/"cydkind")
 void start();     // the next boot is Home; G0 held for 2 s goes there
 void go();        // save, tell the CYD, restart into Home
 }

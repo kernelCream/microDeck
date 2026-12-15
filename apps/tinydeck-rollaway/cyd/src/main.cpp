@@ -107,13 +107,13 @@ static void waiting()
     tft.drawString("Rollaway", 160, 104);
     tft.setFont(&lgfx::fonts::DejaVu12);
     tft.setTextColor(0x9CF3);
-    tft.drawString("waiting for the Cardputer...", 160, 132);
+    tft.drawString("waiting for Core 1...", 160, 132);
 }
 
 void setup()
 {
     setCpuFrequencyMhz(240);
-    s3link.begin(Serial, RW_BAUD, 2048);
+    s3link.begin(Serial, cyds3::LINK_BAUD, 2048);
     cyds3::begin(tft, 190);
     for (auto &b : buf) b = (uint16_t *)heap_caps_malloc(BUF_W * BUF_H * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     table = (uint16_t *)heap_caps_malloc(RW_TOP_W * RW_TOP_H * 2, MALLOC_CAP_SPIRAM);
@@ -132,7 +132,7 @@ void loop()
     static uint32_t last_req, frames, t_fps;
     poll_link();
     if (!have_table) {
-        s3link.try_other(Serial, RW_BAUD);   // nothing heard yet: maybe the wires are the other way round
+        s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
         if (millis() - last_req > 400) { last_req = millis(); send(RW_REQ, nullptr, 0); }
         delay(5);
         return;

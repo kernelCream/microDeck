@@ -358,7 +358,7 @@ struct Cyd {
             kui::text(g, rx, 7, b, afont::SMALL_B, th::DIM, kui::RIGHT);
             rx -= kui::width(afont::SMALL_B, b) + 10;
         }
-        if (have_state && now - heard > 3000) { kui::text(g, rx, 7, "Cardputer?", afont::SMALL, th::BAD, kui::RIGHT); rx -= 70; }
+        if (have_state && now - heard > 3000) { kui::text(g, rx, 7, "Core 1?", afont::SMALL, th::BAD, kui::RIGHT); rx -= 70; }
         else if (st.right[0]) {
             kui::text(g, rx, 7, st.right, afont::SMALL, th::FAINT, kui::RIGHT);
             rx -= kui::width(afont::SMALL, st.right) + 10;

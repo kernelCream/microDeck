@@ -450,8 +450,8 @@ inline void draw(Gfx &g, const View &v)
     g.fill(0, 0, W, H, th::BG);
     const NState &st = v.st;
     if (!v.linked) {
-        text(g, W / 2, 104, "TinyDeck Notes", nfont::TITLE, th::TEXT, CENTER);
-        text(g, W / 2, 142, "waiting for the Cardputer", nfont::SMALL, th::FAINT, CENTER);
+        text(g, W / 2, 104, "microDeck Notes", nfont::TITLE, th::TEXT, CENTER);
+        text(g, W / 2, 142, "waiting for Core 1", nfont::SMALL, th::FAINT, CENTER);
         return;
     }
     if (st.mode == NM_NOSD) {

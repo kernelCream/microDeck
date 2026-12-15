@@ -649,7 +649,7 @@ inline void draw(G &g, const Ui &u)
     if (!u.linked || !u.panel || (!u.panel->have && !u.haveView)) {   // nothing from the Cardputer yet
         topBar(g, u, where);
         g.text("Etsy", W / 2, 110, fTitle(), col(EC_ACCENT), lgfx::middle_center);
-        g.text("Waiting for the Cardputer...", W / 2, 140, fBody(), col(EC_DIM), lgfx::middle_center);
+        g.text("Waiting for Core 1...", W / 2, 140, fBody(), col(EC_DIM), lgfx::middle_center);
         return;
     }
     uint8_t p = u.page();

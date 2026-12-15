@@ -99,7 +99,7 @@ static void link_start()
     s_tx = xSemaphoreCreateMutex();
     s_touch = xQueueCreate(24, sizeof(Touch));
     uart_config_t cfg = {};
-    cfg.baud_rate = CD_BAUD;
+    cfg.baud_rate = tdk_link_baud();   // 5 Mbaud to a CYD-S3, 2 to the classic CYD
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;
@@ -779,7 +779,7 @@ static void c_keys()
     T.insert(T.begin() + (A < 0 ? 0 : A + 1), b);
     activate(A < 0 ? 0 : A + 1);
 }
-static void c_about() { notify("TinyDeck Code", 0, {"Lua 5.4 (MIT), VS Code's look (MIT)", std::to_string(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB free"}, 4000); }
+static void c_about() { notify("microDeck Code", 0, {"Lua 5.4 (MIT), VS Code's look (MIT)", std::to_string(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024) + " KB free"}, 4000); }
 static void c_home() { c_save_all(); vTaskDelay(pdMS_TO_TICKS(100)); tdk_go_home(); }
 static void c_restore()
 {
@@ -831,10 +831,10 @@ const Cmd CMDS[] = {
     {"Preferences: Brightness Down", "Fn+Ctrl+-", c_bright_down},
     {"Preferences: Indent with 2 Spaces", "", c_indent2},
     {"Preferences: Indent with 4 Spaces", "", c_indent4},
-    {"TinyDeck: Restore the Examples", "", c_restore},
+    {"microDeck: Restore the Examples", "", c_restore},
     {"Help: Keyboard Shortcuts", "", c_keys},
     {"Help: About", "", c_about},
-    {"TinyDeck: Back to Home", "G0 2 s", c_home},
+    {"microDeck: Back to Home", "G0 2 s", c_home},
 };
 const int NCMDS = sizeof(CMDS) / sizeof(CMDS[0]);
 
@@ -1778,9 +1778,13 @@ static void draw_ui()
             text_right(W - 14 - w2, H - 3, t, st, 0);
             if (b->err_line >= 0) text(x, H - 3, ("Ln " + std::to_string(b->err_line + 1) + ": " + b->err_msg).c_str(), rgb(0xF48771), 0, W - x - text_w(t, 0) - w2 - 24);
             else if (b->dirty && !ws::have_card()) text(x, H - 3, "not saved (no SD)", rgb(UI_WARN), 0);
-        } else text(x, H - 3, "TinyDeck Code", st, 0);
+        } else text(x, H - 3, "microDeck Code", st, 0);
     }
-    if (ms() - s_cyd_heard > 3000) { rect(W - 34, 1, 33, 12, rgb(0x5A1D1D)); text(W - 31, 10, "CYD?", rgb(UI_ERROR), 0); }
+    if (ms() - s_cyd_heard > 3000) {   // Core 2 quiet: a badge in the corner
+        const int w = text_w("Core 2?", 0) + 6;
+        rect(W - w - 1, 1, w, 12, rgb(0x5A1D1D));
+        text(W - w + 2, 10, "Core 2?", rgb(UI_ERROR), 0);
+    }
 }
 
 // ================================================================ the loop
@@ -1850,7 +1854,7 @@ extern "C" void app_main()
     {
         xSemaphoreTake(s_screen, portMAX_DELAY);
         gfx::clear(gfx::rgb(UI_CHROME_BG));
-        gfx::text(60, 64, "TinyDeck Code", gfx::rgb(0xE0E0E0), 1);
+        gfx::text(60, 64, "microDeck Code", gfx::rgb(0xE0E0E0), 1);
         gfx::text(66, 80, "opening the SD card...", gfx::rgb(UI_TEXT_DIM), 0);
         gfx::push();
         xSemaphoreGive(s_screen);

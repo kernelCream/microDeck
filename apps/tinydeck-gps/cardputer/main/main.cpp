@@ -267,7 +267,7 @@ static bool s_link_up;
 static void link_start()
 {
     uart_config_t c = {};
-    c.baud_rate = GL_BAUD;
+    c.baud_rate = tdk_link_baud();   // 5 Mbaud to a CYD-S3, 2 to the classic CYD
     c.data_bits = UART_DATA_8_BITS;
     c.parity = UART_PARITY_DISABLE;
     c.stop_bits = UART_STOP_BITS_1;

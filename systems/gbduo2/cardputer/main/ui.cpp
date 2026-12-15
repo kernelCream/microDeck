@@ -97,10 +97,10 @@ void cyd_progress_cb(uint32_t done, uint32_t total, bool preparing, void *)
     last = pct;
     render([&](Gfx &g) {
         title_bar(g, "Big screen", nullptr);
-        g.text(LCD_W / 2, 50, preparing ? "Making room on the CYD" : "Sending the cartridge", &F::Font2, col::TEXT, lgfx::middle_center);
+        g.text(LCD_W / 2, 50, preparing ? "Making room on Core 2" : "Sending the cartridge", &F::Font2, col::TEXT, lgfx::middle_center);
         g.round(20, 70, 200, 12, 6, col::CARD);
         g.round(20, 70, 200 * pct / 100, 12, 6, col::ACCENT);
-        g.text(LCD_W / 2, 100, "Only the first time: the CYD", &F::Font0, col::DIM, lgfx::middle_center);
+        g.text(LCD_W / 2, 100, "Only the first time: Core 2", &F::Font0, col::DIM, lgfx::middle_center);
         g.text(LCD_W / 2, 112, "keeps it in its own flash.", &F::Font0, col::DIM, lgfx::middle_center);
     });
 }
@@ -296,13 +296,13 @@ void add_settings(std::vector<Item> &v, bool game)
     v.push_back({"2nd rotation", [] { return std::string(g_set.cyd_rot ? "180" : "Normal"); },
                  [](int) { g_set.cyd_rot ^= 1; cyd_settings_changed(); }, nullptr});
     v.push_back({"Controls", nullptr, nullptr, [] { show_controls(); return false; }});
-    if (!game && home::present()) v.push_back({"TinyDeck Home", nullptr, nullptr, [] { home::go(); return true; }});
+    if (!game && home::present()) v.push_back({"microDeck Home", nullptr, nullptr, [] { home::go(); return true; }});
     if (!game)
         v.push_back({"About", nullptr, nullptr, [] {
                          render([](Gfx &g) {
                              title_bar(g, "About GBDuo 2", nullptr);
-                             g.text(6, 24, "Game Boy & Color on two screens: the CYD", &F::Font0, col::TEXT);
-                             g.text(6, 36, "runs the game, in step with the Cardputer.", &F::Font0, col::TEXT);
+                             g.text(6, 24, "Game Boy & Color on two screens: Core 2", &F::Font0, col::TEXT);
+                             g.text(6, 36, "runs the game, in step with Core 1.", &F::Font0, col::TEXT);
                              g.text(6, 54, "Cores: Peanut-GB, Walnut-CGB (MIT),", &F::Font0, col::DIM);
                              g.text(6, 66, "sound: minigb_apu (MIT), patches from NucleoOS.", &F::Font0, col::DIM);
                              char t[64];
@@ -444,7 +444,7 @@ void pause_menu()
     add_settings(v, true);
     v.push_back({"Reset game", nullptr, nullptr, [] { emu::reset(); return true; }});
     v.push_back({"Quit to library", nullptr, nullptr, [] { s_quit = true; return true; }});
-    if (home::present()) v.push_back({"TinyDeck Home", nullptr, nullptr, [] { home::go(); return true; }});
+    if (home::present()) v.push_back({"microDeck Home", nullptr, nullptr, [] { home::go(); return true; }});
     char title[64];
     snprintf(title, sizeof title, "%s", emu::base());
     run_menu(title, v, true);
@@ -545,7 +545,7 @@ void play(const char *path)
     if (want_cyd) {
         cydui::show_game();   // the panel link lets go of the CYD
         if (!emu::attach(cyd_progress_cb, nullptr, err, sizeof err)) {
-            cydui::show_message("Playing on the Cardputer", err);
+            cydui::show_message("Playing on Core 1", err);
             message("Big screen", err);
         }
     }

@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include <string.h>
+#include "tdk_return.h"
 
 
 namespace wire {
@@ -74,7 +75,7 @@ void start()
 {
     s_cmds = xQueueCreate(32, sizeof(Cmd));
     uart_config_t cfg = {};
-    cfg.baud_rate = GV_BAUD;
+    cfg.baud_rate = tdk_link_baud();   // 5 Mbaud to a CYD-S3, 2 to the classic CYD
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;

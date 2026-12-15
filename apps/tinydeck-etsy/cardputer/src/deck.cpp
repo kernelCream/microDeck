@@ -223,7 +223,7 @@ static void shipRowPanel(Out& o, const ShipRow& r) {
         o.kv("Number", r.tracking);
     }
     o.add(ES_GAP, "");
-    o.add(ES_SMALL, "Enter on the Cardputer loads the whole order.", EC_FAINT);
+    o.add(ES_SMALL, "Enter on Core 1 loads the whole order.", EC_FAINT);
 }
 
 static uint64_t cachedId = 0;
@@ -251,7 +251,7 @@ static void listState(Out& o, const char* title, const char* loading, const char
         if (app.lastError.length()) {
             o.sub = "Couldn't load orders";
             o.add(ES_BODY, app.lastError, EC_BAD);
-            o.add(ES_SMALL, "R on the Cardputer tries again.");
+            o.add(ES_SMALL, "R on Core 1 tries again.");
         } else o.sub = loading;
     } else if (!n) {
         o.title = empty1;
@@ -406,20 +406,20 @@ static void build(Out& o) {
             o.sub = app.splashTitle;
             if (app.splashSub.length()) o.add(ES_BODY, app.splashSub, EC_DIM);
             o.add(ES_GAP, "");
-            o.add(ES_SMALL, "Hold G0 on the Cardputer for 2 seconds to go back to TinyDeck Home.", EC_FAINT);
+            o.add(ES_SMALL, "Hold G0 on Core 1 for 2 seconds to go back to microDeck Home.", EC_FAINT);
             break;
         case Screen::NeedSetup:
             o.title = "Connect your Etsy shop";
             o.sub = WiFi.status() == WL_CONNECTED ? "Wi-Fi: " + cfg.wifiSsid : String("Wi-Fi not connected");
-            o.add(ES_KV, "1\tPlug the Cardputer into your PC (USB)");
+            o.add(ES_KV, "1\tPlug Core 1 into your PC (USB)");
             o.add(ES_KV, "2\tOn the PC: python tools/etsy_setup.py");
             o.add(ES_KV, "3\tLog in to Etsy in the browser");
             o.add(ES_GAP, "");
-            o.add(ES_SMALL, "W on the Cardputer changes the Wi-Fi network.", EC_FAINT);
+            o.add(ES_SMALL, "W on Core 1 changes the Wi-Fi network.", EC_FAINT);
             break;
         case Screen::WifiScan:
             o.title = "Wi-Fi";
-            o.sub = app.scanning ? "Scanning..." : "Pick a network on the Cardputer";
+            o.sub = app.scanning ? "Scanning..." : "Pick a network on Core 1";
             if (!app.scanning && !app.nets.empty()) {
                 for (int i = 0; i < (int)app.nets.size() && i < 9; i++) {
                     const WifiNet& n = app.nets[i];
@@ -431,7 +431,7 @@ static void build(Out& o) {
         case Screen::WifiPass:
             o.title = "Wi-Fi password";
             o.sub = app.wifiSsid;
-            o.add(ES_BODY, "Type it on the Cardputer, then Enter.", EC_DIM);
+            o.add(ES_BODY, "Type it on Core 1, then Enter.", EC_DIM);
             if (app.wifiMsg.length()) o.add(ES_STATE, app.wifiMsg, app.wifiMsg.startsWith("Conn") ? EC_WARN : EC_BAD);
             break;
         case Screen::Tools:
@@ -440,7 +440,7 @@ static void build(Out& o) {
             o.title = open ? open : "Tools";
             o.sub = open ? "Esc goes back to the tools" : "Etsy keeps syncing while this menu is open";
             if (open) {
-                o.add(ES_BODY, "This tool is on the Cardputer's screen.", EC_DIM);
+                o.add(ES_BODY, "This tool is on Core 1's screen.", EC_DIM);
                 o.add(ES_SMALL, "Etsy and Instagram pause while a tool is open.", EC_FAINT);
             } else
                 for (int i = 0; i < tools::count(); i++)
@@ -777,7 +777,7 @@ bool nextTouch(Touch& t) {
 void begin() {
     Link.setRxBufferSize(512);
     Link.setTxBufferSize(8192);   // a whole panel goes out without waiting
-    Link.begin(ET_BAUD, SERIAL_8N1, PIN_RX, PIN_TX);
+    Link.begin(tdk_link_baud(), SERIAL_8N1, PIN_RX, PIN_TX);   // 5 Mbaud to a CYD-S3, 2 to the classic CYD
     up = true;
     tdk_return_start();   // hold G0 for 2 s: TinyDeck Home (the CYD is told too)
 }

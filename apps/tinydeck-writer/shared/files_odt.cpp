@@ -140,7 +140,7 @@ bool odt_save(const Doc &d, const std::string &path, std::string *err)
         z.begin("meta.xml");
         std::string o = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<office:document-meta";
         o += NS;
-        o += "><office:meta><meta:generator>TinyDeck Writer</meta:generator>";
+        o += "><office:meta><meta:generator>microDeck Writer</meta:generator>";
         if (!d.meta.title.empty()) { o += "<dc:title>"; xml_esc(o, d.meta.title); o += "</dc:title>"; }
         if (!d.meta.subject.empty()) { o += "<dc:subject>"; xml_esc(o, d.meta.subject); o += "</dc:subject>"; }
         if (!d.meta.author.empty()) { o += "<meta:initial-creator>"; xml_esc(o, d.meta.author); o += "</meta:initial-creator><dc:creator>"; xml_esc(o, d.meta.author); o += "</dc:creator>"; }

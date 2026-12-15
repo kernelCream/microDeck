@@ -193,7 +193,7 @@ bool pdf_save(Doc &d, const std::string &path, std::string *err)
     for (int i = 0; i < 12; i++)
         w.obj(3 + i, std::string("<< /Type /Font /Subtype /Type1 /BaseFont /") + BASE[i] + " /Encoding /WinAnsiEncoding >>");
     {
-        std::string info = "<< /Producer (TinyDeck Writer) /Creator (TinyDeck Writer)";
+        std::string info = "<< /Producer (microDeck Writer) /Creator (microDeck Writer)";
         if (!d.meta.title.empty()) info += " /Title " + pdf_str(d.meta.title);
         if (!d.meta.author.empty()) info += " /Author " + pdf_str(d.meta.author);
         if (!d.meta.subject.empty()) info += " /Subject " + pdf_str(d.meta.subject);

@@ -207,7 +207,7 @@ static const MItem M_TOOLS[] = {
     END_ITEMS};
 static const MItem M_HELP[] = {
     {"~Keyboard Shortcuts", nullptr, dlg_keys, nullptr, nullptr, nullptr, false},
-    {"~About TinyDeck Writer", nullptr, dlg_about, nullptr, nullptr, nullptr, false},
+    {"~About microDeck Writer", nullptr, dlg_about, nullptr, nullptr, nullptr, false},
     END_ITEMS};
 struct Menu { const char *title; const MItem *items; };
 static const Menu MENUS[] = {{"File", M_FILE}, {"Edit", M_EDIT}, {"View", M_VIEW}, {"Insert", M_INSERT}, {"Format", M_FORMAT},
@@ -1463,14 +1463,14 @@ void dlg_options()
     for (int i = 0; i < 5; i++) if (AS[i] == A.autosave) s->autosave = i;
     s->bright = A.bright; s->unit = A.inches; s->reopen = A.reopen; s->autoc = A.autocorrect; s->spell = A.autospell; s->layout = A.web_default ? 1 : 0;
     Dialog g;
-    g.title = "Options - TinyDeck Writer";
+    g.title = "Options - microDeck Writer";
     g.f.push_back(F_choice("Recovery copy", &s->autosave, {"Never", "Every minute", "Every 2 minutes", "Every 5 minutes", "Every 10 minutes"}));
     g.f.push_back(F_check("Open the last document at start", &s->reopen));
     g.f.push_back(F_check("AutoCorrect while typing", &s->autoc));
     g.f.push_back(F_check("Check spelling as you type", &s->spell));
     g.f.push_back(F_choice("Measurement unit", &s->unit, {"Centimetre", "Inch"}));
     g.f.push_back(F_choice("Start in", &s->layout, {"Normal view", "Web view"}));
-    g.f.push_back(F_num("CYD brightness", &s->bright, 10, 100, 10, [](int v) { return std::to_string(v) + "%"; }));
+    g.f.push_back(F_num("Core 2 brightness", &s->bright, 10, 100, 10, [](int v) { return std::to_string(v) + "%"; }));
     g.f.back().press = [s]() { uint8_t b = (uint8_t)(s->bright * 255 / 100); plat::send(W_BRIGHT, &b, 1); };
     g.f.push_back(F_sep());
     g.f.push_back(F_button("OK", [s]() {
@@ -1501,7 +1501,7 @@ void dlg_autocorrect()
 void dlg_about()
 {
     Dialog g;
-    g.title = "About TinyDeck Writer";
+    g.title = "About microDeck Writer";
     for (const char *l : {"A word processor in the manner of LibreOffice Writer.", "Opens and saves .odt, .docx and .txt;",
                           "exports PDF and HTML.", "Fonts: Liberation (SIL OFL). Dictionary: SCOWL.",
                           "stb_truetype, miniz (public domain / MIT)."})
@@ -1530,7 +1530,7 @@ void dlg_keys()
         {"Go to page", "Ctrl+G"}, {"Spelling / suggestions", "Alt+7  Alt+Enter"}, {"Word count", "Alt+W"}, {"Insert table", "Alt+T"},
         {"Special character", "Alt+C"}, {"Style / Font / Size box", "Alt+Y F Z"}, {"Font color / Highlight", "Alt+R  Alt+H"},
         {"Formatting marks", "Alt+M"}, {"Normal / Web view", "Alt+L"}, {"Zoom", "Ctrl+= / Ctrl+-"}, {"Sidebar decks", "Alt+1..5"},
-        {"On the CYD", "tap, double tap, hold + drag"}, {"Back to Home", "hold G0 2 s"},
+        {"On Core 2", "tap, double tap, hold + drag"}, {"Back to Home", "hold G0 2 s"},
     };
     for (auto &k : K) { ListItem it; it.label = k[0]; it.detail = k[1]; g.items.push_back(it); }
     g.chosen = [](int) {};

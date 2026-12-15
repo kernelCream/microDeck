@@ -701,7 +701,7 @@ static void draw()
                 "Z red  Fn[ ] bright  I info  T clock  L here",
             };
             for (int i = 0; i < 7; i++) text(4, 31 + i * 14, L[i], i % 2 ? DIM : INK, 0);
-            snprintf(b, sizeof b, "CYD %d fps  (%d ms prepare, %d ms draw)", s_cyd_fps, s_cyd_ms[0], s_cyd_ms[1]);
+            snprintf(b, sizeof b, "Core 2 %d fps  (%d ms prepare, %d ms draw)", s_cyd_fps, s_cyd_ms[0], s_cyd_ms[1]);
             text(4, 131, b, 0x6B4D, 0);
             break;
         }
@@ -713,7 +713,7 @@ static void draw()
                  (SET.flags & VF_TRACK) ? "  following" : "");
         rect(0, H - 13, W, 13, 0x10A6);
         text(4, H - 3, b, DIM, 0);
-        if (hw::millis() - s_cyd_heard > 3000) text_right(W - 4, H - 3, "CYD?", 0xF9A6, 0);
+        if (hw::millis() - s_cyd_heard > 3000) text_right(W - 4, H - 3, "Core 2?", 0xF9A6, 0);
     }
     if (s_toast[0] && (int32_t)(s_toast_until - hw::millis()) > 0) {
         int w = text_w(s_toast, 1) + 16;
