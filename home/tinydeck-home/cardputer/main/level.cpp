@@ -80,19 +80,27 @@ public:
         x += key_hint(g, x, 118, "Space", hold_ ? "release" : "hold", acc);
         if (hold_) g.text(232, 124, "HELD", th::f_small(), th::WARN, lgfx::middle_right);
     }
-    void sync(bool) override
+    // Core 2 draws the bubble from what it is sent: every frame (~60 a second; 17 bytes each, nothing at 5 Mbaud),
+    // not the menus' 5 a second, which made it step behind the hand
+    float sync_every() override { return 0; }
+    void sync(bool all) override
     {
         uint8_t b[10];
         memcpy(b, &rp_, 4);
         memcpy(b + 4, &rr_, 4);
         b[8] = hold_;
         b[9] = edge_;
+        if (!all && !memcmp(b, last_, 10) && (sent_t_ += 1) < 30) return;   // unchanged: now and then only
+        sent_t_ = 0;
+        memcpy(last_, b, 10);
         lnk::send(L_LEVEL, b, 10);
     }
 
 private:
     float fp_ = 0, fr_ = 0, rp_ = 0, rr_ = 0, zp_ = 0, zr_ = 0;
     bool hold_ = false, ok_ = true, edge_ = false;
+    uint8_t last_[10] = {};
+    int sent_t_ = 0;
 };
 
 // ---- System: everything both chips can tell (shared/view_sys.h draws it; sysx.cpp gathers it)

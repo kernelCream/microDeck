@@ -74,7 +74,7 @@ inline void kv(Gfx &g, int x, int y, int w, const char *k, const char *v, uint16
     g.text(x + w, y, v, f, vc, lgfx::middle_right);
 }
 inline float temp01(int16_t c10) { return c10 <= -1000 ? 0 : (c10 / 10.0f - 20) / 65.0f; }
-inline const char *chip_name(int c) { return c == CHIP_CP ? "Cardputer" : "CYD"; }
+inline const char *chip_name(int c) { return c == CHIP_CP ? "Core 1" : "Core 2"; }
 }  // namespace sv
 
 // ---------------------------------------------------------------- the CYD (320 x 240)
@@ -271,7 +271,7 @@ inline void cyd_sys_storage(Gfx &g, const SysBoard &b, const Status &st, uint16_
     g.text(x + 22, y + 19, t, th::f_small(), th::TEXT, lgfx::middle_center);
     snprintf(t, sizeof t, "SD card  %s  %.1f GB", d.sd_type == 2 ? "SDHC/SDXC" : "SD", d.sd_total_mb / 1024.0f);
     g.text(x + 44, y + 12, t, th::f_body(), th::TEXT, lgfx::middle_left);
-    snprintf(t, sizeof t, "%.1f GB free  |  in the Cardputer", d.sd_free_mb / 1024.0f);
+    snprintf(t, sizeof t, "%.1f GB free  |  in Core 1", d.sd_free_mb / 1024.0f);
     g.text(x + 44, y + 28, t, th::f_small(), th::DIM, lgfx::middle_left);
 }
 
@@ -287,7 +287,7 @@ inline void cyd_sys_sensors(Gfx &g, const SysBoard &b, const Status &st, uint16_
     char t[48];
     // the two chips' heat
     for (int c = 0; c < 2; c++) {
-        auto p = tile(c, c ? "CYD heat" : "Cardputer heat");
+        auto p = tile(c, c ? "Core 2 heat" : "Core 1 heat");
         const SysDyn &d = b.dyn[c];
         int16_t v = b.have_dyn[c] ? d.temp_c10 : -1000;
         if (v > -1000) snprintf(t, sizeof t, "%.1fC", v / 10.0f); else snprintf(t, sizeof t, "-");
@@ -310,7 +310,7 @@ inline void cyd_sys_sensors(Gfx &g, const SysBoard &b, const Status &st, uint16_
     }
     // the CYD's light sensor (the reading falls as the light grows)
     {
-        auto p = tile(3, "Light (CYD)");
+        auto p = tile(3, "Light (Core 2)");
         const SysDyn &d = b.dyn[CHIP_CYD];
         if (b.have_dyn[CHIP_CYD] && d.light != 0xFFFF) {
             float lux = 1 - d.light / 4095.0f;
@@ -346,11 +346,11 @@ inline void cyd_sys_sensors(Gfx &g, const SysBoard &b, const Status &st, uint16_
     {
         auto p = tile(5, "Radios");
         const SysDyn &a = b.dyn[CHIP_CP], &c = b.dyn[CHIP_CYD];
-        g.text(p.first + 8, p.second + 25, "Cardputer", th::f_small(), th::FAINT, lgfx::middle_left);
+        g.text(p.first + 8, p.second + 25, "Core 1", th::f_small(), th::FAINT, lgfx::middle_left);
         if (st.wifi == 2) snprintf(t, sizeof t, "Wi-Fi %d dBm", st.rssi);
         else snprintf(t, sizeof t, "%s", st.wifi == 1 ? "joining Wi-Fi" : "Wi-Fi off");
         g.text(p.first + 8, p.second + 38, t, th::f_small(), th::TEXT, lgfx::middle_left);
-        g.text(p.first + 8, p.second + 54, "CYD", th::f_small(), th::FAINT, lgfx::middle_left);
+        g.text(p.first + 8, p.second + 54, "Core 2", th::f_small(), th::FAINT, lgfx::middle_left);
         g.text(p.first + 8, p.second + 67, b.have_dyn[CHIP_CYD] ? radio_name(c.radio) : "-", th::f_small(), th::TEXT, lgfx::middle_left);
         (void)a;
     }
@@ -361,8 +361,8 @@ inline void cyd_sys_chip(Gfx &g, const SysBoard &b)
     int x = 6, y = 72, w = 308, h = 164;
     g.sround(x, y, w, h, 10, th::CARD);
     const int C1 = 204, C2 = 306;
-    g.text(C1, y + 10, "Cardputer", th::f_small(), th::TEXT, lgfx::middle_right);
-    g.text(C2, y + 10, "CYD", th::f_small(), th::TEXT, lgfx::middle_right);
+    g.text(C1, y + 10, "Core 1", th::f_small(), th::TEXT, lgfx::middle_right);
+    g.text(C2, y + 10, "Core 2", th::f_small(), th::TEXT, lgfx::middle_right);
     struct Row { const char *k; char v[2][24]; } rows[13];
     for (int c = 0; c < 2; c++) {
         const SysStatic &s = b.st[c];
@@ -443,7 +443,7 @@ inline void cp_sys_tabs(Gfx &g, int tab, uint16_t acc)
 inline void cp_sys_chip_switch(Gfx &g, int chip, uint16_t acc, const char *what)
 {
     char t[48];
-    snprintf(t, sizeof t, "%s  |  %s", what, chip ? "CYD" : "Cardputer");
+    snprintf(t, sizeof t, "%s  |  %s", what, chip ? "Core 2" : "Core 1");
     g.text(6, 37, t, th::f_small(), th::TEXT, lgfx::middle_left);
     g.text(234, 37, "Tab: other chip", th::f_small(), th::FAINT, lgfx::middle_right);
 }
@@ -519,13 +519,13 @@ inline void cp_draw_sys(Gfx &g, const Status &st, const SysBoard &b, int tab, in
                 g.text(234, y, a, th::f_small(), k.stack_free < 512 ? th::BAD : th::DIM, lgfx::middle_right);
             }
             if (!n) g.text(120, 90, "waiting...", th::f_small(), th::FAINT, lgfx::middle_center);
-            if (chip == CHIP_CYD && n) g.text(120, 131, "CYD: only idle and loop timed", th::f_small(), th::FAINT, lgfx::middle_center);
+            if (chip == CHIP_CYD && n) g.text(120, 131, "Core 2: only idle and loop timed", th::f_small(), th::FAINT, lgfx::middle_center);
             break;
         }
         case SYS_MEMORY: {
             g.text(6, 37, "RAM", th::f_small(), th::TEXT, lgfx::middle_left);
-            g.text(150, 37, "Cardputer", th::f_small(), th::DIM, lgfx::middle_right);
-            g.text(234, 37, "CYD", th::f_small(), th::DIM, lgfx::middle_right);
+            g.text(150, 37, "Core 1", th::f_small(), th::DIM, lgfx::middle_right);
+            g.text(234, 37, "Core 2", th::f_small(), th::DIM, lgfx::middle_right);
             struct R { const char *k; uint32_t v[2]; } rows[8] = {};
             const SysDyn &p = b.dyn[0], &q = b.dyn[1];
             rows[0] = {"free now", {p.heap_free, q.heap_free}};
@@ -574,20 +574,20 @@ inline void cp_draw_sys(Gfx &g, const Status &st, const SysBoard &b, int tab, in
             int y = 38;
             auto row = [&](const char *k, const char *v) { sv::kv(g, 6, y, 228, k, v); y += 11; };
             if (p.temp_c10 > -1000) snprintf(t, sizeof t, "%.1f C", p.temp_c10 / 10.0f); else snprintf(t, sizeof t, "-");
-            row("Cardputer heat", b.have_dyn[0] ? t : "-");
+            row("Core 1 heat", b.have_dyn[0] ? t : "-");
             if (q.temp_c10 > -1000) snprintf(t, sizeof t, "%.1f C (rough on this chip)", q.temp_c10 / 10.0f); else snprintf(t, sizeof t, "-");
-            row("CYD heat", b.have_dyn[1] ? t : "-");
+            row("Core 2 heat", b.have_dyn[1] ? t : "-");
             snprintf(t, sizeof t, "%d%%  %.2f V%s", p.batt_pct, p.batt_mv / 1000.0f, p.charging ? "  on USB" : "");
             row("battery", b.have_dyn[0] ? t : "-");
             snprintf(t, sizeof t, "%d%%  (reading %d)", (int)((1 - q.light / 4095.0f) * 100), q.light);
-            row("light (CYD)", b.have_dyn[1] && q.light != 0xFFFF ? t : "-");
+            row("light (Core 2)", b.have_dyn[1] && q.light != 0xFFFF ? t : "-");
             if (p.accel[0] != 0x7FFF) snprintf(t, sizeof t, "%.2f  %.2f  %.2f g", p.accel[0] / 1000.0f, p.accel[1] / 1000.0f, p.accel[2] / 1000.0f);
             else snprintf(t, sizeof t, "no sensor");
             row("acceleration", b.have_dyn[0] ? t : "-");
             snprintf(t, sizeof t, "%s%s", st.wifi == 2 ? "connected " : st.wifi ? "joining" : "off", st.wifi == 2 ? st.ssid : "");
             row("Wi-Fi", t);
             if (st.wifi == 2) { snprintf(t, sizeof t, "%d dBm  %s", st.rssi, st.ip); row("signal", t); }
-            row("CYD radio", b.have_dyn[1] ? radio_name(q.radio) : "-");
+            row("Core 2 radio", b.have_dyn[1] ? radio_name(q.radio) : "-");
             break;
         }
         case SYS_CHIP: {

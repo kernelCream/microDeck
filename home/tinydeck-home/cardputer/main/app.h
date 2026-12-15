@@ -20,6 +20,7 @@ struct Page {
     virtual void tick(float dt) {}
     virtual void draw(Gfx &g) = 0;
     virtual void sync(bool all) {}     // send this page's data to the CYD (all: it asked for everything)
+    virtual float sync_every() { return 0.2f; }   // seconds between sync(false) calls (0: every frame, for live readings)
     virtual bool animating() { return false; }
     virtual bool heavy() { return false; }   // needs a lot of memory (Bluetooth, TLS): the screen gives up its full frame
     bool closed = false;
@@ -77,6 +78,10 @@ void beep(float hz, float secs, float vol = 0.5f);
 void chime(int kind);   // 0 open, 1 back, 2 good, 3 bad
 }
 
+// ---- held around flash writes (an app's install), so a frame is never cut in two by one, and with a frame
+// drawn between two holds, so the screen keeps moving while flash is written piece by piece (main.cpp)
+void ui_flash_hold(bool on);
+
 // ---- the toast on the Cardputer (also shown on the CYD)
 void toast(int kind, const char *text, float secs = 2.5f);
 
@@ -106,10 +111,7 @@ const char *dir_of(int i);      // app i's folder on the card
 void describe(int i, HomeApp *h);   // the home screen's row for app i
 Page *open(int i);              // copies it into its slots (if it isn't there already) and starts it
 bool changed();                 // apps came from the PC since the last look
-void from_cyd(const lnk::In &m);
-// A CYD half into the CYD's "sd" slot over the link (blocking; pct 0..100 as it goes). The CYD answers
-// at once when it already holds that image.
-bool send_cyd_half(const char *path, volatile int *pct, char *msg, size_t msgn);
+void from_cyd(const lnk::In &m);   // L_SD_ACK (called by the link's task itself: no wait for the main loop)
 }
 Page *make_wifi_lab();
 Page *make_bluetooth();

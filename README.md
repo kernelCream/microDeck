@@ -1,16 +1,24 @@
-# microDeck / TinyDeck
+# microDeck
 
-A two-screen pocket computer built from an **M5Stack Cardputer ADV** (ESP32-S3: keyboard, speaker,
-240x135 screen, microSD) and a 2.8" 320x240 touch screen mounted above it: since 2026-12-11 the
-**CYD-S3** (Hosyond ESP32-S3, capacitive touch, 16 MB flash, 8 MB PSRAM), before that the classic **CYD**
-(ESP32-2432S028). Both chips run code and talk over a serial link (2 Mbaud in apps, 5 Mbaud in Home on
-the CYD-S3), so every program is written in two halves: the Cardputer usually handles input, sound,
-files, Wi-Fi and the logic, and the top screen draws the big picture and handles touch.
+**microDeck** is a two-screen pocket computer: **two cores working together**, each an ESP32-S3 with its
+own screen, linked by a 5 Mbaud serial line.
 
-**TinyDeck Home** is the operating system on both chips: a launcher with a dock, settings, Wi-Fi,
+| | **Core 1** (bottom) | **Core 2** (top) |
+|---|---|---|
+| Board | M5Stack **Cardputer ADV** | Hosyond **CYD-S3** 2.8" IPS ("ES3C28P") |
+| Chip | ESP32-S3, 8 MB flash, no PSRAM | ESP32-S3, 16 MB flash, 8 MB PSRAM |
+| Screen | 240x135, 1.14" | 320x240, 2.8", capacitive touch |
+| Does | keyboard, speaker, microSD, battery, Wi-Fi + BLE, IR, the logic | the big picture, touch, a second Wi-Fi radio |
+
+Every program is written in two halves: Core 1 usually handles input, sound, files, the network and the
+logic, and Core 2 draws the big picture and handles touch. Users only ever see "Core 1" and "Core 2";
+the code and the folders still use the boards' names (`cardputer/` = Core 1, `cyd/` = Core 2, and the
+older name **TinyDeck** in paths such as `home/tinydeck-home`).
+
+**microDeck Home** is the operating system on both cores: a launcher with a dock, settings, Wi-Fi,
 Bluetooth, IR, SSH, a level, system tools and weather. From the card it starts **SD apps** (games,
 a planetarium, a word processor, offline Wikipedia, maps, a Game Boy emulator…), installing each
-half onto its chip. Hold **G0** for 2 s in any app to go back to Home.
+half onto its core. Hold **G0** for 2 s in any app to go back to Home.
 
 This repository has the source, build scripts and PC test tools. It does not
 include build output, toolchains, flash backups, large data packs or game ROMs. **What you need to
@@ -21,6 +29,7 @@ what is left out, which of it is already on the deck's SD card, and what a new P
 
 ## Contents
 
+- [Architecture: Core 1 and Core 2](#architecture-core-1-and-core-2)
 - [Hardware](#hardware)
 - [What you need to download](#what-you-need-to-download)
 - [Setting up the build machine](#setting-up-the-build-machine)
@@ -35,12 +44,48 @@ what is left out, which of it is already on the deck's SD card, and what a new P
 
 ---
 
+## Architecture: Core 1 and Core 2
+
+```
+          Core 2  (CYD-S3, top)                          Core 1  (Cardputer ADV, bottom)
+ ┌──────────────────────────────────┐            ┌──────────────────────────────────┐
+ │ microDeck Home (cyd/, PlatformIO)│            │ microDeck Home (cardputer/, IDF) │
+ │  draws its own view of each page │  UART link │  pages, keyboard, sound, SD card │
+ │  touch → events                  │◄──────────►│  Wi-Fi/BLE, IR, SSH, the logic   │
+ │  2nd Wi-Fi radio                 │  5 Mbaud   │  installs SD apps on both cores  │
+ │  PSRAM: whole frames, app images │ (2 in apps)│                                  │
+ │  slots: maps notes app0..app2    │            │  slots: maps notes sd            │
+ └──────────────────────────────────┘            └──────────────────────────────────┘
+```
+
+- **The link.** Core 1's G3/G4 to Core 2's UART connector. Home starts at 2 Mbaud and moves to
+  **5 Mbaud** once Core 2 says it is a CYD-S3 (`L_BAUD`); it falls back to 2 Mbaud if frames don't hold.
+  Apps run at 2 Mbaud. Frames: `A5 <protocol> | type | len (LE16) | payload | CRC16-CCITT` (table CRC).
+- **No pixels cross the link in Home.** Core 1 sends small state messages (the page, the selection,
+  status, readings) and Core 2 draws its own, richer view. Most pages are re-sent 5 times a second;
+  live readings (the Level) go every frame (`Page::sync_every()`).
+- **Installing an app** (`cardputer/main/sdapps.cpp`, Core 2's side in `cyd/src/main.cpp`):
+  1. Core 1 asks Core 2 whether it already holds the app's half (an image is known by the SHA-256 it
+     carries at its end, so nothing is read through first). If so, nothing crosses.
+  2. Otherwise Core 1 **streams** the half at the link's full speed into Core 2's PSRAM, up to 32 KB ahead
+     of what Core 2 has confirmed; a gap is asked for again (measured: ~350 KB/s, no resends).
+  3. Then **both cores write their flash at once**, a 64 KB block at a time, skipping any block that
+     already holds the right bytes, and check the image as the bootloader will.
+  4. Both set their boot partition and restart into the app.
+  Flash writes stop a chip for a moment, so they only happen between frames: no torn screens.
+  A typical app installs in 3–4 s; an app already in its slots starts at once.
+- **The install screens** (`shared/view_install.h`): a dial for each core on its own screen, and while
+  Core 2's half is on its way the data is seen leaving Core 1's screen and arriving in Core 2's, lined
+  up across the real gap between the screens (the fit set in Rollaway).
+
+---
+
 ## Hardware
 
 | Part | Notes |
 |---|---|
-| **M5Stack Cardputer ADV** | ESP32-S3, 8 MB flash, no PSRAM. Its stock 1750 mAh battery powers both boards. The original (non-ADV) Cardputer is not supported: the keyboard, codec and pins differ. |
-| **CYD-S3** (Hosyond ESP32-S3 2.8" IPS, "ES3C28P") | The top screen since 2026-12-11: ILI9341V IPS + FT6336G capacitive touch, 16 MB flash, 8 MB PSRAM. Pins, panel values and USB test commands in `home/tinydeck-home/cyd/S3.md`. Its UART connector goes to the Cardputer's G3/G4 either way round (Home finds the order). |
+| **Core 1: M5Stack Cardputer ADV** | ESP32-S3, 8 MB flash, no PSRAM. Its stock 1750 mAh battery powers both boards. The original (non-ADV) Cardputer is not supported: the keyboard, codec and pins differ. |
+| **Core 2: CYD-S3** (Hosyond ESP32-S3 2.8" IPS, "ES3C28P") | The top screen since 2026-12-11: ILI9341V IPS + FT6336G capacitive touch, 16 MB flash, 8 MB PSRAM. Pins, panel values and USB test commands in `home/tinydeck-home/cyd/S3.md`. Its UART connector goes to the Cardputer's G3/G4 either way round (Home finds the order). |
 | **CYD, ESP32-2432S028** ("Cheap Yellow Display"), the earlier top screen | 2.8" 320x240 ILI9341 + XPT2046 resistive touch, ESP32, 4 MB flash. Get the **ILI9341** version; the "2USB" ST7789 variants need display changes. |
 | A 4-wire cable | From the CYD's **P1** connector (JST 1.25 mm, 4 pin) to the Cardputer's **EXT** header. |
 | microSD card | FAT32. 4 GB is enough without the Wikipedia data, 2 GB+ more with it. |
@@ -60,7 +105,7 @@ The CYD's UART0 is also its USB-serial port (CH340). So:
 - **Flash the CYD with the Cardputer unplugged from it, or at least switched off.** The two boards share
   5 V, and the Cardputer would talk on the same RX line.
 - The Cardputer shows up as `/dev/ttyACM0` (native USB), the CYD as `/dev/ttyUSB0`.
-- **The CYD-S3 is also an ESP32-S3 on `/dev/ttyACM0`.** Run `home/tinydeck-home/tools/which.sh` before
+- **Core 2 (the CYD-S3) is also an ESP32-S3 on `/dev/ttyACM0`.** Run `home/tinydeck-home/tools/which.sh` before
   every flash: it says `cardputer` or `cyd-s3`. Writing one's image into the other blanks its screen.
 - **Where the screens sit** (for the apps that roll a ball from one to the other, Rollaway and Pinball):
   the Cardputer screen's centre is **6.5 mm left** of the top screen's, **20.0 mm** below its lower edge,
@@ -128,7 +173,7 @@ sudo usermod -aG dialout $USER                      # then log out and in
 Each ESP-IDF project has a `build.sh` that sources ESP-IDF (`$IDF_PATH`, or `~/esp/esp-idf`) and
 runs `idf.py build`. Each PlatformIO project builds with `pio run` in its folder.
 
-### 1. TinyDeck Home on the Cardputer
+### 1. microDeck Home on Core 1 (the Cardputer)
 
 ```sh
 home/tinydeck-home/cardputer/build.sh
@@ -147,7 +192,7 @@ or build the full 8 MB image with the built-in firmwares (step 3) and flash that
 To put the Cardputer into download mode, hold **G0** while plugging in USB. Home only needs this
 the first time.
 
-### 2. TinyDeck Home on the CYD
+### 2. microDeck Home on Core 2 (the CYD)
 
 Unplug the CYD from the Cardputer and connect it to the PC on its own.
 
@@ -160,13 +205,19 @@ Touch needs a calibration, which **TinyDeck Groove** makes and Home reuses (same
 namespace `groove`). Start Groove from Home once and tap the three targets. Hold the CYD's BOOT
 button at power-on in Groove to redo it. Until then, Home's CYD screen works but ignores touch.
 
-**The CYD-S3** (the top screen now) is an ESP32-S3 on its own USB, also `/dev/ttyACM0`: check with
-`home/tinydeck-home/tools/which.sh` first. The first time, erase `otadata` (0xe000) so it boots Home:
+**Core 2, the CYD-S3** (the top screen now) is an ESP32-S3 on its own USB, also `/dev/ttyACM0`: check
+with `home/tinydeck-home/tools/which.sh` first (it must say `cyd-s3`). The first time, erase `otadata`
+(0xe000) so it boots Home:
 
 ```sh
 cd home/tinydeck-home/cyd
 pio run -e cyd-s3 -t upload --upload-port /dev/ttyACM0
+# later updates, Home only:
+pio run -e cyd-s3 && python -m esptool --chip esp32s3 -p /dev/ttyACM0 write_flash 0x10000 .pio/build/cyd-s3/firmware.bin
 ```
+
+Core 2 is powered by Core 1 through the link, so with Core 1 on USB both run; to flash Core 2, plug its
+own USB in with Core 1 unplugged.
 
 Touch is capacitive and needs no calibration. The apps' top halves for it are `cyd-s3.bin` (env `cyd-s3`
 in each app's `cyd/`, or `cyd/build.sh s3` for Code).
@@ -255,7 +306,8 @@ python3 home/tinydeck-home/tools/push.py home/tinydeck-home/release/sdcard /dev/
 
 ### Two chips, one device
 
-- **The link.** Cardputer G3/G4 ↔ the CYD's UART0, at 2,000,000 baud. Frames are
+- **The link.** Cardputer G3/G4 ↔ the CYD's UART0, at 2,000,000 baud in apps (5,000,000 in Home on
+  Core 2 = CYD-S3; see *Architecture* above). Frames are
   `A5 <protocol> | type | len (LE16) | payload | CRC16-CCITT`. Each program has its own protocol
   byte, so a firmware ignores frames meant for another. Home's protocol is in
   `home/tinydeck-home/shared/link.h`.
@@ -278,21 +330,21 @@ python3 home/tinydeck-home/tools/push.py home/tinydeck-home/release/sdcard /dev/
 
 Since 2026-12-11 (`home/tinydeck-home/cardputer/partitions.csv`, `cyd/partitions_s3.csv`):
 
-| Cardputer (8 MB) | | CYD-S3 (16 MB) | |
+| Core 1: Cardputer (8 MB) | | Core 2: CYD-S3 (16 MB) | |
 |---|---|---|---|
-| `factory` 0x010000 (2 MB) | TinyDeck Home | `factory` 0x010000 (2 MB) | TinyDeck Home (top screen) |
+| `factory` 0x010000 (2 MB) | microDeck Home | `factory` 0x010000 (2 MB) | microDeck Home (top screen) |
 | `maps` 0x210000, `notes` 0x2D0000 (768 KB each) | Maps and Notes, kept installed | `maps` 0x210000, `notes` 0x310000 (1 MB each) | their top halves |
 | `sd` 0x390000 (3.3 MB) | the current SD app | `app0`..`app2` 0x410000.. (2 MB each) | the last three apps' top halves (a cache: the one used longest ago makes way) |
 | `vfs`, `rootfs`, `ghosts` | SnakeByte files, dark116's root filesystem, Rally's ghost laps | `gbcart` 0xA10000, `storage` 0xE10000 | GBDuo 2's cartridges, LittleFS |
 
 The classic CYD (4 MB) keeps `factory` + one `sd` slot + `gbcart`.
 
-Starting an SD app:
+Starting an SD app (details under *Architecture*):
 
-1. Home copies `cardputer.bin` into the Cardputer's `sd` slot.
-2. It sends `cyd.bin` over the link into the CYD's `sd` slot. A slot remembers the CRC of what it
-   holds, so starting the same app again skips the copy.
-3. Both chips set their boot partition and restart.
+1. Home streams Core 2's half (`cyd-s3.bin`) into Core 2's PSRAM, unless one of its slots holds it already.
+2. Core 1 writes `cardputer.bin` into its slot while Core 2 writes its half into a slot of its cache.
+   Each slot remembers which image it holds, so starting the same app again skips the copy.
+3. Both cores set their boot partition and restart.
 
 Going back to Home:
 
@@ -316,7 +368,7 @@ CYD's touch calibration.
 | Folder | What it is |
 |---|---|
 | `home/tinydeck-home/cyd-c5` | TinyDeck Home's CYD side for the **CYD-C5** (NiceMCU-C5 2.8" IPS, ESP32-C5), the classic CYD's replacement: same sources as `cyd/`, built with ESP-IDF. Wiring, measurements and the architecture plan in its README. |
-| `home/tinydeck-home` | **TinyDeck Home**. `cardputer/` (ESP-IDF), `cyd/` (PlatformIO), `shared/` (link protocol, views, fonts, icons both use), `tools/` (`compose.py`, `flash.sh`, `sdapps.py`, `push.py`, PC screen previews in `tools/host`). |
+| `home/tinydeck-home` | **microDeck Home**. `cardputer/` (Core 1, ESP-IDF), `cyd/` (Core 2, PlatformIO), `shared/` (link protocol, views, fonts, icons both use), `tools/` (`compose.py`, `flash.sh`, `sdapps.py`, `push.py`, PC screen previews in `tools/host`). |
 | `apps/` | SD apps, each with `cardputer/`, `cyd/`, `shared/` (protocol + code both chips use), `tools/` (PC tests, data makers) and often a README. |
 | `systems/dark116` | A Unix-like OS: bash-compatible shell, ~200 commands, the CYD as its 80x30 terminal. Runs as an SD app. |
 | `systems/gbduo2` | Game Boy / Color in lockstep on both chips (see its README). `systems/gbduo` is the first version (the game on the Cardputer, streamed to the CYD). |
@@ -365,6 +417,10 @@ built as a library, so screens can be checked as images before flashing. For exa
 
 ```sh
 home/tinydeck-home/tools/host/build_lgfx.sh                   # LovyanGFX for the PC, once
+# the install screens on both cores, to scale, with a band-seam check and frame timing:
+(cd home/tinydeck-home/tools/host && g++ -std=c++17 -O2 -w -DLGFX_LINUX_FB -DLGFX_USE_V1 \
+   -I../../cardputer/components/LovyanGFX/src -I../../shared -o build/install_preview install_preview.cpp \
+   build/liblgfx.a -lpthread && ./build/install_preview)
 systems/gbduo2/build.sh test                                   # lockstep over a lossy link, CYD under QEMU
 ```
 

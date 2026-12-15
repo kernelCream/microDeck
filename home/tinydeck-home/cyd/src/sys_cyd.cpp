@@ -17,7 +17,7 @@
 #ifdef CYD_C5
 #define CYD_BOARD_NAME "CYD-C5 (NiceMCU C5 2.8 IPS)"
 #elif defined(CYD_S3)
-#define CYD_BOARD_NAME "CYD-S3 (ESP32-S3 2.8 IPS)"
+#define CYD_BOARD_NAME "microDeck Core 2"
 #else
 #define CYD_BOARD_NAME "CYD ESP32-2432S028"
 #endif
@@ -89,7 +89,7 @@ static void collect_static()
     char *dash = strchr(s.sdk + 7, '-');
     if (dash) *dash = 0;
     snprintf(s.built, sizeof s.built, "%.6s %.4s %.5s", __DATE__, __DATE__ + 7, __TIME__);
-    snprintf(s.app, sizeof s.app, "TinyDeck Home");
+    snprintf(s.app, sizeof s.app, "microDeck Home");
     const esp_partition_t *run = esp_ota_get_running_partition(), *boot = esp_ota_get_boot_partition();
     int n = 0;
     esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, NULL);

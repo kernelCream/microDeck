@@ -51,6 +51,8 @@ struct Panel : public lgfx::Panel_ILI9341 {
         };
         return listno == 0 ? list0 : nullptr;
     }
+    // what setRotation(r) sends as MADCTL: for writing in another rotation without changing LovyanGFX's own
+    uint8_t madctl(int r) const { return getMadCtl(r & 7) | MAD_BGR; }
 };
 
 class Device : public lgfx::LGFX_Device {
@@ -112,6 +114,7 @@ public:
         panel.setTouch(&touch);
         setPanel(&panel);
     }
+    uint8_t madctl(int r) const { return panel.madctl(r); }
     void setWriteHz(uint32_t hz)
     {
         auto b = bus.config();

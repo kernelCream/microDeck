@@ -167,6 +167,33 @@ static void input_task(void *)
     }
 }
 
+// A frame is drawn and sent in bands: flash written meanwhile (an app's install) would stop it halfway, and
+// the panel would show half of one frame and half of the next for as long as the write takes. The loop holds
+// this mutex for each frame, a writer around its flash operations (ui_flash_hold).
+static SemaphoreHandle_t s_frame_mx;
+static volatile uint32_t s_frames_drawn;
+static void frame_hold(bool on)
+{
+    if (!s_frame_mx) return;
+    if (on) xSemaphoreTake(s_frame_mx, portMAX_DELAY);
+    else xSemaphoreGive(s_frame_mx);
+}
+// A writer that let go and takes hold again at once would get the mutex back before the loop (waiting for
+// it on the other core) does, and the screen would stand still for the whole install: so a writer first
+// waits for a frame to be drawn since its last hold (at most 60 ms: the screen may be off).
+void ui_flash_hold(bool on)
+{
+    static uint32_t seen = 0;
+    static bool held_before = false;
+    if (on) {
+        for (int ms = 0; held_before && s_frames_drawn == seen && ms < 60; ms += 2) vTaskDelay(pdMS_TO_TICKS(2));
+        frame_hold(true);
+    } else {
+        seen = s_frames_drawn, held_before = true;
+        frame_hold(false);
+    }
+}
+
 extern "C" void app_main(void)
 {
     esp_err_t e = nvs_flash_init();
@@ -190,6 +217,7 @@ extern "C" void app_main(void)
     s_screen.begin(&lcd::dev(), true);
     nav::push(make_home());
     ESP_LOGI("home", "free RAM %u B", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    s_frame_mx = xSemaphoreCreateMutex();
     int64_t last = esp_timer_get_time();
     float sync_t = 0, sample_t = 1;
     uint32_t frames = 0;
@@ -235,10 +263,10 @@ extern "C" void app_main(void)
         } else if (changed) {
             lnk::page(p->page_id(), 0, 0, 0, nullptr);
             p->sync(true);
-            sync_t = 0.2f;
+            sync_t = p->sync_every();
         } else if (sync_t <= 0) {
             p->sync(false);
-            sync_t = 0.2f;
+            sync_t = p->sync_every();
         }
         if (!s_saver && lnk::take_req()) { home_send_list(); lnk::page(p->page_id()); p->sync(true); }   // the CYD (re)started: the home list too
         sample_t -= dt;
@@ -246,7 +274,10 @@ extern "C" void app_main(void)
         // draw (only bands that changed are sent to the panel)
         if (s_saver) { nav::reap(); vTaskDelay(pdMS_TO_TICKS(45)); continue; }   // the screen is off
         int64_t r0 = esp_timer_get_time();
+        frame_hold(true);
         s_screen.render([&](Gfx &g) { p->draw(g); draw_toast(g); }, 0, LCD_H, false, [] { lcd::lock(); }, [] { lcd::unlock(); });
+        s_frames_drawn++;
+        frame_hold(false);
         g_ui_busy_us += (uint32_t)(esp_timer_get_time() - r0);
         g_ui_frames++;
         nav::reap();

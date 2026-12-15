@@ -112,7 +112,7 @@ private:
         s += "channel   " + std::to_string(a.ch) + "\n";
         s += "signal    " + std::to_string(a.rssi) + " dBm\n";
         s += std::string("security  ") + net::auth_name(a.auth) + "\n";
-        s += std::string("heard by  ") + ((a.flags & AP_CYD) ? "the CYD" : "the Cardputer") + "\n";
+        s += std::string("heard by  ") + ((a.flags & AP_CYD) ? "Core 2" : "Core 1") + "\n";
         if (a.flags & AP_TWIN) s += "#Look-alike\nAnother network has this name\nwith different security. An open\ncopy of a protected network is\nhow 'evil twin' traps work:\ndon't join it.\n";
         else if (a.auth == AU_OPEN) s += "#Open network\nAnyone nearby can read what's\nsent unencrypted.\n";
         else if (a.auth == AU_WEP) s += "#WEP\nBroken encryption: treat as open.\n";
@@ -211,7 +211,7 @@ public:
             snprintf(b, sizeof b, "%d", ch);
             g.text(x + 6, 113, b, th::f_small(), th::DIM, lgfx::middle_center);
         }
-        g.text(8, 127, lnk::cyd_alive() ? "this chip 1-7, the CYD 8-13" : "all 13 channels from this chip", th::f_small(), th::FAINT, lgfx::middle_left);
+        g.text(8, 127, lnk::cyd_alive() ? "Core 1: 1-7, Core 2: 8-13" : "all 13 channels from Core 1", th::f_small(), th::FAINT, lgfx::middle_left);
         if (deauth) { snprintf(r, sizeof r, "%u deauth/s", (unsigned)deauth); g.text(232, 127, r, th::f_small(), th::BAD, lgfx::middle_right); }
     }
     void sync(bool all) override

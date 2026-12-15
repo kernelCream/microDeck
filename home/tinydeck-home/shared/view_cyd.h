@@ -361,7 +361,7 @@ inline void graph(Gfx &g, int x, int y, int w, int h, const uint8_t *v, int n, i
 inline void cyd_draw_sysmon(Gfx &g, const Status &st, const CydData &d, uint16_t acc)
 {
     cyd_header(g, st, I_CHART, acc, "System", "the last 45 seconds of both chips");
-    const char *names[2] = {"Cardputer  ESP32-S3", "CYD  ESP32"};
+    const char *names[2] = {"Core 1  ESP32-S3", "Core 2  ESP32-S3"};
     const ChipInfo *ci[2] = {&st.cp, &st.cyd};
     int n = d.hist_n < 90 ? d.hist_n : 90;
     for (int c = 0; c < 2; c++) {
@@ -412,7 +412,7 @@ inline void cyd_draw_text(Gfx &g, const Status &st, const CydData &d, uint16_t a
         snprintf(title, sizeof title, "%.*s", n < 39 ? n : 39, p + 1);
         p = e ? e + 1 : p + strlen(p);
     }
-    cyd_header(g, st, icon >= 0 ? icon : I_GEAR, acc, title[0] ? title : "TinyDeck");
+    cyd_header(g, st, icon >= 0 ? icon : I_GEAR, acc, title[0] ? title : "microDeck");
     int y = 58, line = 0;
     while (*p && y < 234) {
         const char *e = strchr(p, '\n');
@@ -446,7 +446,7 @@ inline void cyd_draw_input(Gfx &g, const Status &st, const CydData &d, uint16_t 
     g.frame(16, 96, 288, 46, 12, th::mix(th::CARD, acc, 0.7f));
     g.text(30, 119, l[2], th::f_title(), th::TEXT, lgfx::middle_left);
     if (fmodf(d.t, 1) < 0.6f) g.fill(32 + g.textw(l[2], th::f_title()), 108, 2, 22, acc);
-    g.text(160, 176, "type on the Cardputer, Enter when done", th::f_small(), th::DIM, lgfx::middle_center);
+    g.text(160, 176, "type on Core 1, Enter when done", th::f_small(), th::DIM, lgfx::middle_center);
 }
 
 inline void cyd_draw_toast(Gfx &g, const CydData &d)

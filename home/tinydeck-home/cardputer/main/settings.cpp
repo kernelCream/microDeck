@@ -93,8 +93,8 @@ public:
                          }, 0});
         items.push_back({"Units", [] { return std::string(weather::fahrenheit() ? "Fahrenheit" : "Celsius"); }, [](int) { weather::set_fahrenheit(!weather::fahrenheit()); }, nullptr, 0});
         items.push_back({"DISPLAY", nullptr, nullptr, nullptr, MI_HEADER});
-        items.push_back({"Cardputer brightness", [] { return pct(g_prefs.bright_cp); }, [](int d) { step(g_prefs.bright_cp, d * 10, 10, 100); lcd::brightness(g_prefs.bright_cp); }, nullptr, 0});
-        items.push_back({"CYD brightness", [] { return pct(g_prefs.bright_cyd); }, [](int d) { step(g_prefs.bright_cyd, d * 10, 10, 100); g_st.brightness_cyd = g_prefs.bright_cyd; }, nullptr, 0});
+        items.push_back({"Core 1 brightness", [] { return pct(g_prefs.bright_cp); }, [](int d) { step(g_prefs.bright_cp, d * 10, 10, 100); lcd::brightness(g_prefs.bright_cp); }, nullptr, 0});
+        items.push_back({"Core 2 brightness", [] { return pct(g_prefs.bright_cyd); }, [](int d) { step(g_prefs.bright_cyd, d * 10, 10, 100); g_st.brightness_cyd = g_prefs.bright_cyd; }, nullptr, 0});
         items.push_back({"Theme colour", [] { return std::string(th::ACCENT_NAMES[g_prefs.accent % 6]); }, [](int d) { g_prefs.accent = (uint8_t)((g_prefs.accent + 6 + d) % 6); g_st.accent = g_prefs.accent; }, nullptr, 0});
         items.push_back({"SOUND", nullptr, nullptr, nullptr, MI_HEADER});
         items.push_back({"Volume", [] { return pct(g_prefs.volume); }, [](int d) { step(g_prefs.volume, d * 10, 0, 100); sound::beep(880, 0.08f); }, nullptr, 0});
@@ -137,7 +137,7 @@ public:
                          }, nullptr, [] { hw::battery_reset_cal(); toast(0, "Calibration cleared"); }, 0});
         items.push_back({"SYSTEM", nullptr, nullptr, nullptr, MI_HEADER});
         items.push_back({"Installed firmwares", nullptr, nullptr, [] { nav::push(new TextPage("Installed", installed(), I_GEAR)); }, 0});
-        items.push_back({"About this TinyDeck", nullptr, nullptr, [] { nav::push(new TextPage("About", about(), I_GEAR)); }, 0});
+        items.push_back({"About this microDeck", nullptr, nullptr, [] { nav::push(new TextPage("About", about(), I_GEAR)); }, 0});
         items.push_back({"Restart", nullptr, nullptr, [] { prefs_save(); esp_restart(); }, 0});
         items.push_back({"Reset settings", nullptr, nullptr, [] {
                              Prefs keep_tz = g_prefs;
@@ -156,7 +156,7 @@ public:
     static std::string installed()
     {
         // the app slots: what each holds (the apps themselves live on the SD card)
-        std::string s = "#App slots in this TinyDeck's flash\n";
+        std::string s = "#App slots in Core 1's flash\n";
         const char *const SLOTS[3] = {"maps", "notes", "sd"};
         for (const char *sl : SLOTS) {
             const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, sl);
@@ -179,13 +179,13 @@ public:
         esp_read_mac(mac, ESP_MAC_WIFI_STA);
         char b[512];
         snprintf(b, sizeof b,
-                 "#TinyDeck Home %s\n"
+                 "#microDeck Home %s\n"
                  "built %s %s, ESP-IDF %s\n"
-                 "#Cardputer ADV\n"
+                 "#Core 1\n"
                  "ESP32-S3, 2 cores, rev %d.%d\n"
                  "RAM free %u KB (lowest %u KB)\n"
                  "Wi-Fi MAC %02X:%02X:%02X:%02X:%02X:%02X\n"
-                 "#CYD (ESP32-2432S028)\n"
+                 "#Core 2\n"
                  "%s\n"
                  "RAM free %u KB, %d fps\n",
                  d->version, d->date, d->time, d->idf_ver, ci.revision / 100, ci.revision % 100, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),

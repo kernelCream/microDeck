@@ -37,7 +37,7 @@ static void collect_static()
     esp_chip_info_t ci;
     esp_chip_info(&ci);
     snprintf(s.model, sizeof s.model, "ESP32-S3");
-    snprintf(s.board, sizeof s.board, "M5Stack Cardputer ADV");
+    snprintf(s.board, sizeof s.board, "microDeck Core 1");
     s.rev_major = (uint8_t)(ci.revision / 100);
     s.rev_minor = (uint8_t)(ci.revision % 100);
     s.cores = ci.cores;
@@ -80,7 +80,7 @@ static void collect_static()
     snprintf(s.sdk, sizeof s.sdk, "ESP-IDF %s", esp_get_idf_version());
     const esp_app_desc_t *ad = esp_app_get_description();
     snprintf(s.built, sizeof s.built, "%.6s %.4s %.5s", ad->date, ad->date + 7, ad->time);
-    snprintf(s.app, sizeof s.app, "TinyDeck Home");
+    snprintf(s.app, sizeof s.app, "microDeck Home");
     // the partitions, and the firmware in each app slot
     const esp_partition_t *run = esp_ota_get_running_partition(), *boot = esp_ota_get_boot_partition();
     int n = 0;

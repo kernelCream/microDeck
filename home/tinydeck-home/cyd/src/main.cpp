@@ -14,6 +14,8 @@
 #include "view_saver.h"
 #include "view_files.h"
 #include "tdk_return_cyd.h"
+#include "view_install.h"
+#include "esp_image_format.h"
 
 // System (sys_cyd.cpp)
 extern SysBoard g_sysb;
@@ -28,38 +30,125 @@ static Screen screen(320, 240, 24);
 // Whole frames on two cores (the CYD-S3). Core 1 (the loop) draws in fast internal strips and builds the
 // frame in PSRAM (two full frames there: Screen::begin_frames); core 0 (pusherTask) sends the frame before
 // meanwhile. The panel's DMA can't read PSRAM safely (the cache isn't written back for it), so core 0 copies
-// each 24-row piece into one of two small internal buffers and sends it by DMA while copying the next: the
-// copy is several times faster than the panel's 80 MHz SPI, so it is hidden. Only strips that changed go.
-static const int BOUNCE_ROWS = 24;
+// each piece into one of two small internal buffers and sends it by DMA while copying the next: the copy is
+// several times faster than the panel's 80 MHz SPI, so it is hidden. Only the strips that changed go.
+//
+// In step with the refresh. The ILI9341V is a portrait panel on its side: it refreshes its own rows, which
+// are the landscape picture's columns, so its refresh sweeps across the picture sideways, ~70 times a second.
+// A frame written in landscape rows always had the sweep crossing it somewhere, and anything moving sideways
+// (the dock's icons, the carousel) showed cut in two, more or less as the timing drifted. So a frame goes in
+// the panel's own row order (each piece turned on its way into the bounce buffer), the same way the sweep
+// runs, and starts at a moment from which the two can't meet (frameStartWait).
+static const int BOUNCE_PX = CYD_W * 24;   // pixels in each bounce buffer
 static uint16_t *bounce[2];
 static QueueHandle_t pushQ;
 static SemaphoreHandle_t pushFree;   // given while no frame is being sent
-static volatile uint32_t pushUs, pushRows;   // the last frame's sending time and size (the USB log)
+static volatile uint32_t pushUs, pushRows, pushWaitUs;   // the last frame: sending time, its rows, the wait before (USB log)
 struct PushJob { const uint16_t *frame; uint32_t mask; int band; };
+
+// The refresh, measured at start. lines: scan lines in one refresh (the panel's 320 rows and its porches);
+// periodUs 0: the scan line can't be read, and frames go as they come.
+struct Refresh { uint32_t periodUs = 0; int lines = 0, index = 0; };
+static Refresh refresh;
+// the scan line (Get Scanline, 0x45): `index` bytes before its two. Its bytes are read one after the other: a
+// line that ticks over in between (255 -> 256) reads wrong. Two reads that agree are believed.
+static int scanLineAt(int index)
+{
+    auto once = [index] {
+        uint32_t v = tft.getPanel()->readCommand(0x45, index, 2);
+        return (int)(((v & 0xFF) << 8 | (v >> 8 & 0xFF)) & 0x3FF);
+    };
+    int a = once();
+    for (int k = 0; k < 4; k++) {
+        int b = once();
+        if (b >= a && b - a <= 8) return b;
+        a = b;
+    }
+    return a;
+}
+// How long a refresh takes, from three wraps of the scan line (~45 ms). Whether the reply starts with a dummy
+// byte isn't the same on every ILI9341: the reading whose line climbs and wraps like a refresh is the one.
+static void measureRefresh()
+{
+    for (int index = 0; index < 2; index++) {
+        int last = scanLineAt(index), top = last, wraps = 0;
+        uint32_t t0 = micros(), first = 0, at = 0;
+        while (wraps < 3 && micros() - t0 < 100000) {
+            int v = scanLineAt(index);
+            if (v < last - 100) {
+                at = micros();
+                if (!wraps) first = at;
+                wraps++;
+            }
+            top = std::max(top, v), last = v;
+        }
+        uint32_t period = wraps == 3 ? (at - first) / 2 : 0;
+        if (period >= 8000 && period <= 25000 && top >= CYD_W - 1 && top < CYD_W + 40) {
+            refresh.periodUs = period, refresh.lines = top + 1, refresh.index = index;
+            break;
+        }
+    }
+    char b[96];
+    int n = refresh.periodUs ? snprintf(b, sizeof b, "display: refresh every %u us, %d lines (reply index %d): frames go in step\n",
+                                        (unsigned)refresh.periodUs, refresh.lines, refresh.index)
+                             : snprintf(b, sizeof b, "display: the scan line can't be read: frames go unsynced\n");
+    USBSerial.write((const uint8_t *)b, n);
+}
+// Waits for a moment to start writing all the panel's rows, a write that takes `us`. The sweep reaches row r
+// r * line after its start; started `o` into a refresh, the write reaches it at o + r * us / rows. The two never
+// meet if o and o + (us - sweep) both fall within one refresh: so o in [max(0, sweep - us), period - max(0, us - sweep)].
+static void frameStartWait(uint32_t us)
+{
+    if (!refresh.periodUs) return;
+    const float margin = 400, period = refresh.periodUs, line = period / refresh.lines, sweep = CYD_W * line;
+    float lo = std::max(0.0f, sweep - us) + margin, hi = period - std::max(0.0f, us - sweep) - margin;
+    if (lo >= hi) return;   // a write too slow to fit (a 40 MHz panel): it goes as it is
+    for (;;) {
+        float at = scanLineAt(refresh.index) * line;   // how far into its refresh the panel is
+        float wait = at < lo ? lo - at : at <= hi ? 0 : period - at + lo;
+        if (wait <= 0) return;
+        if (wait < 2500) { delayMicroseconds((uint32_t)wait); return; }
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)(wait - 1500) / 1000));   // most of a long wait asleep, then look again
+    }
+}
 static void pusherTask(void *)
 {
+    float usPerByte = 8e6f / displayHz * 1.05f;   // how fast the panel takes pixels (kept up to date)
     PushJob j;
     for (;;) {
         xQueueReceive(pushQ, &j, portMAX_DELAY);
-        uint32_t t0 = micros(), rowsSent = 0;
+        // the landscape rows that changed (first to last changed strip): in the panel's own rotation, where
+        // landscape (x, y) is (239 - y, x), they are the columns 240 - y1 .. 239 - y0 of each of its rows
+        int first = __builtin_ctz(j.mask), last = 31 - __builtin_clz(j.mask);
+        int y0 = first * j.band, y1 = std::min(CYD_H, (last + 1) * j.band), w = y1 - y0;
+        uint32_t bytes = (uint32_t)CYD_W * w * 2, tw = micros();
+        frameStartWait((uint32_t)(bytes * usPerByte));
+        uint32_t t0 = micros();
         tft.startWrite();
-        int k = 0;
-        for (int b = 0; b < 32 && b * j.band < CYD_H; b++) {
-            if (!(j.mask & (1u << b))) continue;
-            int y0 = b * j.band, y1 = y0 + j.band;
-            while (b + 1 < 32 && (j.mask & (1u << (b + 1))) && y1 < CYD_H) b++, y1 += j.band;   // runs of strips in one go
-            if (y1 > CYD_H) y1 = CYD_H;
-            rowsSent += y1 - y0;
-            for (int y = y0; y < y1; y += BOUNCE_ROWS, k ^= 1) {
-                int rows = y1 - y < BOUNCE_ROWS ? y1 - y : BOUNCE_ROWS;
-                memcpy(bounce[k], j.frame + y * CYD_W, (size_t)rows * CYD_W * 2);   // (the DMA of the other is running)
-                tft.waitDMA();   // the other's done, and the SPI unit out of DMA mode
-                tft.pushImageDMA(0, y, CYD_W, rows, (const lgfx::swap565_t *)bounce[k]);
+        tft.writeCommand(0x36);   // MADCTL: the portrait rotation next to ours (the same refresh order)
+        tft.writeData(tft.madctl(CYD_ROTATION - 1));
+        tft.writeCommand(0x2A);   // its columns
+        tft.writeData32((uint32_t)(CYD_H - y1) << 16 | (CYD_H - 1 - y0));
+        tft.writeCommand(0x2B);   // all its rows
+        tft.writeData32(CYD_W - 1);
+        tft.writeCommand(0x2C);
+        const int per = BOUNCE_PX / w;   // its rows in one piece
+        for (int py = 0, k = 0; py < CYD_W; py += per, k ^= 1) {
+            int n = std::min(per, CYD_W - py);
+            uint16_t *b = bounce[k];   // (the other is on its way by DMA)
+            for (int i = 0; i < w; i++) {   // landscape row y1 - 1 - i: pixel i of each of the panel's rows
+                const uint16_t *src = j.frame + (y1 - 1 - i) * CYD_W + py;
+                for (int r = 0; r < n; r++) b[r * w + i] = src[r];
             }
+            tft.waitDMA();   // the other's done, and the SPI unit out of DMA mode
+            tft.writePixelsDMA((const lgfx::swap565_t *)b, n * w);
         }
         tft.waitDMA();
+        tft.setRotation(CYD_ROTATION);   // back to landscape (and LovyanGFX forgets the window it thought was set)
         tft.endWrite();
-        pushUs = micros() - t0, pushRows = rowsSent;
+        uint32_t sent = micros() - t0;
+        usPerByte = usPerByte * 0.8f + sent / (float)bytes * 0.2f;
+        pushUs = sent, pushRows = w, pushWaitUs = t0 - tw;
         xSemaphoreGive(pushFree);
     }
 }
@@ -74,8 +163,9 @@ static bool framesBegin()
 {
     uint16_t *fa = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
     uint16_t *fb = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
-    for (auto &b : bounce) b = (uint16_t *)heap_caps_malloc(CYD_W * BOUNCE_ROWS * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    for (auto &b : bounce) b = (uint16_t *)heap_caps_malloc(BOUNCE_PX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!fa || !fb || !bounce[0] || !bounce[1]) { free(fa), free(fb), free(bounce[0]), free(bounce[1]); return false; }
+    measureRefresh();
     pushQ = xQueueCreate(1, sizeof(PushJob));
     pushFree = xSemaphoreCreateBinary();
     xSemaphoreGive(pushFree);
@@ -197,37 +287,61 @@ static void switch_to(int app)
     esp_partition_read(p, 0, &magic, 1);
     if (magic != 0xE9) return;
     SlotInfo si;
+    frameIdle();   // (no frame half on the panel while flash is written and the chip restarts)
     if (slotInfo(launchSlot, &si)) { si.used = slotClock(); setSlotInfo(launchSlot, si); }
     esp_ota_set_boot_partition(p);
     delay(30);
     ESP.restart();
 }
 
-// ---------------------------------------------------------------- an SD-card app's CYD half, over the link
-// into the "sd" slot. Answers L_SD_ACK after every 4 KB written (and if anything arrives out of order).
+// ---------------------------------------------------------------- an SD app's half, over the link
+// Two ways (link.h). Streamed (a CYD with PSRAM, when the Cardputer offers it): the whole image comes at the
+// link's full speed into PSRAM, then it is written to the slot a 64 KB block at a time (a frame is drawn
+// between blocks), each compared first and only erased and written if it differs. Or the old way: 4 KB at a
+// time into flash, the Cardputer waiting for each. Writing flash stops interrupts for a moment, and a UART
+// that is receiving then overflows: so nothing is written while data comes.
+enum { SDM_IDLE, SDM_BLOCKS, SDM_STREAM, SDM_FLASH, SDM_DONE, SDM_FAIL };
+static int sdMode;
 static esp_ota_handle_t sdOta;
 static const esp_partition_t *sdPart;
-static uint32_t sdSize, sdCrc, sdOff;   // sdOff: written to flash so far
+static uint32_t sdSize, sdCrc, sdOff;   // sdOff: written to flash so far (blocks), in PSRAM in order (streamed)
+static uint32_t sdFlashed, sdAckedAt, sdAckMs, sdLastIn, sdRate;   // sdRate: bytes a second coming in
+static uint8_t *sdImg;   // the streamed image (PSRAM)
 static int sdSlot;
 static char sdDir[32];
-static bool sdOpen;
-// Each 4 KB block is gathered in RAM and written only once it is whole: writing flash stops
-// interrupts for a moment, and a UART that is receiving then overflows. The Cardputer sends the next
-// block only after the answer, so the line is quiet while flash is written.
-static uint8_t sdBuf[4096];
+static uint8_t sdBuf[4096], sdCmp[4096];
 static uint32_t sdBufLen;
+// writing a streamed image (sdFlashStep): 32 KB pieces; the block at sdFlashed is erased and written up to sdPieceAt
+static const uint32_t SD_PIECE = 32768;
+static bool sdBlockErased;
+static uint32_t sdPieceAt;
 static void sdAck(uint8_t st, uint32_t off)
 {
     uint8_t m[5] = {st, (uint8_t)off, (uint8_t)(off >> 8), (uint8_t)(off >> 16), (uint8_t)(off >> 24)};
     send(L_SD_ACK, m, 5);
 }
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static bool sdHeaderOk(const uint8_t *b) { return b[0] == 0xE9 && (b[12] | b[13] << 8) == CONFIG_IDF_FIRMWARE_CHIP_ID; }   // built for this chip?
+static void sdForget(int k)   // the slot is being written: it holds nothing anyone should start
+{
+    prefs.begin("slots", false);
+    prefs.remove(SLOTS[k]);
+    prefs.end();
+}
 static void sdMessage(uint8_t type, const uint8_t *p, int len)
 {
     if (type == L_SD_BEGIN && len >= 8) {
         uint32_t size = rd32(p), crc = rd32(p + 4);
         char dir[32] = "";
-        if (len >= 9 && len >= 9 + p[8]) snprintf(dir, sizeof dir, "%.*s", p[8] < 31 ? p[8] : 31, (const char *)p + 9);
+        uint8_t flags = 0;
+        if (len >= 9 && len >= 9 + p[8]) {
+            snprintf(dir, sizeof dir, "%.*s", p[8] < 31 ? p[8] : 31, (const char *)p + 9);
+            if (len > 9 + p[8]) flags = p[9 + p[8]];
+        }
+        frameIdle();   // (flash is read and written below: never with a frame half sent)
+        if (sdMode == SDM_BLOCKS) esp_ota_abort(sdOta);
+        if (sdImg) { free(sdImg); sdImg = nullptr; }
+        sdMode = SDM_IDLE;
         // already in a slot: nothing to copy
         for (int k = 0; k < NSLOTS; k++)
             if (slotHolds(k, size, crc)) { launchSlot = k; sdAck(SD_HAVE, size); return; }
@@ -236,15 +350,38 @@ static void sdMessage(uint8_t type, const uint8_t *p, int len)
         if (!sdPart) { sdAck(SD_FAIL, size > 0x200000 ? 1 : 0); return; }
         if (size > sdPart->size) { sdAck(SD_FAIL, 1); return; }
         snprintf(sdDir, sizeof sdDir, "%s", dir);
-        if (sdOpen) { esp_ota_abort(sdOta); sdOpen = false; }
-        if (esp_ota_begin(sdPart, size, &sdOta) != ESP_OK) { sdAck(SD_FAIL, 0); return; }
-        sdOpen = true;
-        sdSize = size; sdCrc = crc; sdOff = 0; sdBufLen = 0;
+        sdSize = size; sdCrc = crc; sdOff = 0; sdBufLen = 0; sdFlashed = 0; sdBlockErased = false; sdAckedAt = 0; sdRate = 0;
+        sdForget(sdSlot);
+        if ((flags & SDF_STREAM) && (sdImg = (uint8_t *)heap_caps_malloc(size, MALLOC_CAP_SPIRAM)) != nullptr) {
+            sdMode = SDM_STREAM;
+            sdLastIn = millis();
+            sdAck(SD_STREAM, 0);
+            return;
+        }
+        if (esp_ota_begin(sdPart, size, &sdOta) != ESP_OK) { sdMode = SDM_FAIL; sdAck(SD_FAIL, 0); return; }
+        sdMode = SDM_BLOCKS;
         sdAck(SD_READY, 0);
     } else if (type == L_SD_DATA && len > 4) {
-        if (!sdOpen) { sdAck(SD_FAIL, 0); return; }
         uint32_t off = rd32(p);
         int n = len - 4;
+        if (sdMode == SDM_STREAM) {
+            if (off == sdOff && off + n <= sdSize) {
+                memcpy(sdImg + off, p + 4, n);
+                sdOff += n;
+                sdLastIn = millis();
+                if (sdOff == sdSize) { sdAck(SD_STREAM, sdOff); sdMode = SDM_FLASH; }   // all in: the loop writes it
+                else if (sdOff - sdAckedAt >= 4096) { sdAckedAt = sdOff; sdAck(SD_STREAM, sdOff); }
+            } else if (millis() - sdAckMs > 30) {   // a gap: from where it stands (an old piece again: where that is)
+                sdAckMs = millis();
+                sdAck(off > sdOff ? SD_RESYNC : SD_STREAM, sdOff);
+            }
+            return;
+        }
+        if (sdMode == SDM_FLASH || sdMode == SDM_DONE) {   // our last ack was lost: it's all here
+            if (millis() - sdAckMs > 30) { sdAckMs = millis(); sdAck(SD_STREAM, sdSize); }
+            return;
+        }
+        if (sdMode != SDM_BLOCKS) { sdAck(SD_FAIL, 0); return; }
         uint32_t want = sdOff + sdBufLen;
         if (off != want) {
             if (off > want) sdAck(SD_RESYNC, want);   // something was lost: from there again
@@ -254,31 +391,166 @@ static void sdMessage(uint8_t type, const uint8_t *p, int len)
         memcpy(sdBuf + sdBufLen, p + 4, n);
         sdBufLen += n;
         if (sdBufLen == sizeof sdBuf || sdOff + sdBufLen >= sdSize) {
-            // the first block holds the image header: built for this chip? (a CYD-C5 can't run the
-            // classic CYD's halves, nor the other way round) - say so now, not after the whole copy
-            if (sdOff == 0 && sdBufLen >= 24 && (sdBuf[0] != 0xE9 || (sdBuf[12] | sdBuf[13] << 8) != CONFIG_IDF_FIRMWARE_CHIP_ID)) {
-                esp_ota_abort(sdOta);
-                sdOpen = false;
-                sdAck(SD_FAIL, 0);
-                return;
-            }
-            if (esp_ota_write(sdOta, sdBuf, sdBufLen) != ESP_OK) { esp_ota_abort(sdOta); sdOpen = false; sdAck(SD_FAIL, sdOff); return; }
+            // the first block holds the image header: built for this chip? Say so now, not after the whole copy
+            if (sdOff == 0 && sdBufLen >= 24 && !sdHeaderOk(sdBuf)) { esp_ota_abort(sdOta); sdMode = SDM_FAIL; sdAck(SD_FAIL, 0); return; }
+            frameIdle();
+            if (esp_ota_write(sdOta, sdBuf, sdBufLen) != ESP_OK) { esp_ota_abort(sdOta); sdMode = SDM_FAIL; sdAck(SD_FAIL, sdOff); return; }
             sdOff += sdBufLen;
             sdBufLen = 0;
             sdAck(SD_READY, sdOff);
         }
     } else if (type == L_SD_END) {
-        if (!sdOpen) { sdAck(sdOff == sdSize && sdSize ? SD_DONE : SD_FAIL, sdOff); return; }
-        sdOpen = false;
-        bool ok = sdOff == sdSize && esp_ota_end(sdOta) == ESP_OK;
-        if (ok) {
-            SlotInfo si = {sdSize, sdCrc, slotClock(), {0}};
-            snprintf(si.dir, sizeof si.dir, "%s", sdDir);
-            setSlotInfo(sdSlot, si);
-            launchSlot = sdSlot;
+        switch (sdMode) {
+            case SDM_FLASH: sdAck(SD_FLASH, sdFlashed); break;
+            case SDM_DONE: sdAck(SD_DONE, sdSize); break;
+            case SDM_STREAM: sdAck(SD_RESYNC, sdOff); break;
+            case SDM_BLOCKS: {
+                frameIdle();
+                bool ok = sdOff == sdSize && esp_ota_end(sdOta) == ESP_OK;
+                if (ok) {
+                    SlotInfo si = {sdSize, sdCrc, slotClock(), {0}};
+                    snprintf(si.dir, sizeof si.dir, "%s", sdDir);
+                    setSlotInfo(sdSlot, si);
+                    launchSlot = sdSlot;
+                }
+                sdMode = ok ? SDM_DONE : SDM_FAIL;
+                sdAck(ok ? SD_DONE : SD_FAIL, sdOff);
+                break;
+            }
+            default: sdAck(SD_FAIL, sdOff); break;
         }
-        sdAck(ok ? SD_DONE : SD_FAIL, sdOff);
     }
+}
+// A streamed image into its slot, a 64 KB block at a time, each compared first and only erased and written if
+// it differs. Writing flash stops both cores (and PSRAM) for as long as it takes, so the frame on its way to
+// the panel finishes first (else the panel shows half of one frame and half of the next meanwhile), and a block
+// goes in steps with a frame drawn between them: the check and the erase, then its halves (~0.1 s each).
+static bool sdBlockSame(uint32_t blk, uint32_t end)
+{
+    for (uint32_t o = blk; o < end; o += 4096) {
+        uint32_t n = std::min<uint32_t>(4096, end - o);
+        if (esp_partition_read(sdPart, o, sdCmp, n) != ESP_OK || memcmp(sdCmp, sdImg + o, n)) return false;
+    }
+    return true;
+}
+static bool sdWriteRange(uint32_t from, uint32_t to)
+{
+    for (uint32_t o = from; o < to; o += 4096) {
+        uint32_t n = std::min<uint32_t>(4096, to - o);
+        memcpy(sdBuf, sdImg + o, n);   // (flash is written from internal RAM: PSRAM is off while it writes)
+        if (esp_partition_write(sdPart, o, sdBuf, n) != ESP_OK) return false;
+    }
+    return true;
+}
+static void sdFlashStep()
+{
+    if (sdMode != SDM_FLASH) return;
+    frameIdle();
+    uint32_t blk = sdFlashed, end = std::min<uint32_t>(blk + 65536, sdSize);
+    bool ok, blockDone;
+    if (!sdBlockErased) {   // the check, and the erase if it differs
+        ok = blk || (sdSize >= 24 && sdHeaderOk(sdImg));
+        blockDone = ok && sdBlockSame(blk, end);
+        if (ok && !blockDone) {
+            ok = esp_partition_erase_range(sdPart, blk, (end - blk + 4095) & ~4095u) == ESP_OK;
+            sdBlockErased = true, sdPieceAt = blk;
+        }
+    } else {   // a piece of it
+        uint32_t to = std::min(sdPieceAt + SD_PIECE, end);
+        ok = sdWriteRange(sdPieceAt, to);
+        sdPieceAt = to, blockDone = to == end;
+    }
+    lastHeard = millis();   // (the line was quiet on our side meanwhile)
+    if (ok && !blockDone) return;
+    sdBlockErased = false;
+    if (ok && end < sdSize) { sdFlashed = end; sdAck(SD_FLASH, sdFlashed); return; }
+    if (ok) {   // all of it: checked as the bootloader will
+        esp_partition_pos_t pos = {(uint32_t)sdPart->address, (uint32_t)sdPart->size};
+        esp_image_metadata_t md;
+        ok = esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &md) == ESP_OK;
+    }
+    free(sdImg);
+    sdImg = nullptr;
+    if (ok) {
+        sdFlashed = sdSize;
+        SlotInfo si = {sdSize, sdCrc, slotClock(), {0}};
+        snprintf(si.dir, sizeof si.dir, "%s", sdDir);
+        setSlotInfo(sdSlot, si);
+        launchSlot = sdSlot;
+    }
+    sdMode = ok ? SDM_DONE : SDM_FAIL;
+    sdAck(ok ? SD_DONE : SD_FAIL, sdFlashed);
+    lastHeard = millis();
+}
+
+// ---------------------------------------------------------------- the install page (P_INSTALL): Core 2's dial
+static InstallMsg instMsg;
+static float instT, instPct, instFlow;
+static void installTick(float dt)
+{
+    static uint32_t rB, rT;
+    uint32_t now = millis();
+    if (sdMode == SDM_STREAM) {
+        if (now - rT >= 150) {
+            uint32_t r = (uint32_t)((sdOff - rB) * 1000ull / (now - rT));
+            sdRate = sdRate ? (sdRate * 6 + r * 4) / 10 : r;
+            rB = sdOff, rT = now;
+        }
+    } else rB = 0, rT = now;
+    if (D.page.page != P_INSTALL) return;
+    // the lane's clock: a flash write stops this screen for a moment, and the lane then carries on from where it
+    // stood rather than jumping ahead
+    instT += dt < 0.034f ? dt : 0.034f;
+    float want;
+    float sz = sdSize ? (float)sdSize : 1.0f;
+    switch (sdMode) {
+        case SDM_STREAM: want = 0.35f * sdOff / sz; break;
+        case SDM_BLOCKS: want = sdOff / sz; break;
+        case SDM_FLASH: want = 0.35f + 0.65f * (sdBlockErased ? sdPieceAt : sdFlashed) / sz; break;
+        case SDM_DONE: want = 1; break;
+        default: want = instMsg.core2 == C2_READY ? 1 : instMsg.pct2 / 100.0f; break;
+    }
+    // eased, and only ever forward (a new install starts it at 0): flash is written in pieces with a frame
+    // between, so it climbs a little every ~0.1 s
+    if (want > instPct) instPct = th::approach(instPct, want, 9, dt);
+    // the lane flows from the moment the page opens until both halves are installed (Core 1 says how far it is)
+    bool coming = (sdMode == SDM_STREAM || sdMode == SDM_BLOCKS) && now - sdLastIn < 250;
+    bool busy = coming || sdMode == SDM_FLASH ||
+                (instMsg.stage != IS_START && instMsg.stage != IS_FAIL && instMsg.core2 != C2_NONE && instMsg.core2 != C2_FAIL && sdMode != SDM_FAIL);
+    instFlow = th::approach(instFlow, busy ? 1.0f : 0.0f, busy ? 9 : 16, dt);
+    if (!busy && instFlow < 0.02f) instFlow = 0;
+}
+static void draw_install(Gfx &g)
+{
+    if (!instMsg.name[0]) return;   // until Core 1 says which app: nothing (not a frame of the wrong colour)
+    inst::View v;
+    char detail[48] = "", rate[24] = "", sub[24] = "";
+    v.name = instMsg.name;
+    v.accent = instMsg.accent ? instMsg.accent : th::INFO;
+    v.t = instT, v.pct = instPct, v.flow = instFlow;
+    if (instMsg.gap10 > 0) v.fit.gap = instMsg.gap10 / 10.0f, v.fit.off = instMsg.off10 / 10.0f;
+    v.state = inst::CV_BUSY;
+    if (sdMode == SDM_STREAM || sdMode == SDM_BLOCKS) {
+        v.doing = "Receiving";
+        inst::size_text(detail, sizeof detail, "", sdOff, sdSize);
+        if (sdRate > 1024) inst::rate_text(rate, sizeof rate, sub, sizeof sub, sdRate, g_cyd_baud ? g_cyd_baud : LINK_BAUD);
+    } else if (sdMode == SDM_FLASH) {
+        v.doing = "Installing";
+        inst::size_text(detail, sizeof detail, "", sdFlashed, sdSize);
+    } else if (sdMode == SDM_FAIL || instMsg.core2 == C2_FAIL || instMsg.stage == IS_FAIL) {
+        v.state = inst::CV_FAIL, v.doing = "Stopped";
+        v.detail = instMsg.err[0] ? instMsg.err : "the copy didn't check out";
+    } else if (sdMode == SDM_DONE || instMsg.core2 == C2_READY) {
+        v.state = inst::CV_READY, v.pct = instPct, v.doing = "Ready";
+        v.detail = instMsg.stage == IS_START ? "starting" : instMsg.stage == IS_WRITE ? "waiting for Core 1" : "";
+    } else if (instMsg.core2 == C2_NONE) {
+        v.state = inst::CV_NONE, v.doing = "Not needed", v.detail = "this app runs on Core 1";
+    } else {
+        v.state = inst::CV_WAIT, v.doing = "Waiting", v.detail = "Core 1 is getting ready";
+    }
+    if (detail[0]) v.detail = detail;
+    if (rate[0]) v.rate = rate, v.rate_sub = sub;
+    inst::draw_core2(g, v);
 }
 
 static bool filesCtx;   // the page on show came from Files
@@ -425,6 +697,7 @@ static void s3_link_pins(bool sw)
     s3_swapped = sw;
     Serial.end();
     Serial.begin(LINK_BAUD, SERIAL_8N1, sw ? CYD_LINK_A : CYD_LINK_B, sw ? CYD_LINK_B : CYD_LINK_A);
+    Serial.setRxFIFOFull(64);
 }
 #endif
 
@@ -467,6 +740,11 @@ static void onMessage(uint8_t type, const uint8_t *p, int len)
                         if (term) { term->init(27, 64); term->reply = term_reply; }
                     } else if (m.page != P_SSH && term) { delete term; term = nullptr; }
                     if (m.page == P_LAUNCH) launchT = 0;
+                    if (m.page == P_INSTALL) {   // a new install: nothing of the last one shows
+                        instT = instPct = instFlow = 0;
+                        memset(&instMsg, 0, sizeof instMsg);
+                        if (sdMode == SDM_DONE || sdMode == SDM_FAIL) sdMode = SDM_IDLE;
+                    }
                     if (m.page == P_HOME || m.page == P_MORE) homeAnim.pos = (float)m.sel;   // between home and More Apps: no slide
                 }
                 D.page = m;
@@ -562,6 +840,7 @@ static void onMessage(uint8_t type, const uint8_t *p, int len)
                 }
             }
             break;
+        case L_INSTALL: if (len >= (int)sizeof(InstallMsg)) { memcpy(&instMsg, p, sizeof instMsg); instMsg.name[sizeof instMsg.name - 1] = instMsg.err[sizeof instMsg.err - 1] = 0; } break;
         case L_ALONE: snprintf(aloneApp, sizeof aloneApp, "%.*s", len < 40 ? len : 40, (const char *)p); aloneAt = millis(); break;
         case L_SYS: sys_receive(g_sysb, CHIP_CP, p, len); break;
         default: break;
@@ -580,12 +859,18 @@ void c5_dump_status()
 static void pollLink()
 {
     static link_parser_t ps;
-    while (Serial.available()) {
+    static uint8_t rx[1024];
+    // in big reads (byte by byte, Arduino's locking costs more than the link's 5 Mbaud leaves)
+    int budget = 32768;   // (a steady stream never holds the frame up for long)
+    for (int got; budget > 0 && (got = Serial.available()) > 0; budget -= got) {
+        got = (int)Serial.read(rx, got < (int)sizeof rx ? got : (int)sizeof rx);
+        if (got <= 0) break;
+        g_cyd_rx += got;
+        for (int i = 0; i < got; i++) {
         uint8_t type;
         const uint8_t *p;
         int len;
-        g_cyd_rx++;
-        uint8_t c = (uint8_t)Serial.read();
+        uint8_t c = rx[i];
         tdk_home_feed(c);   // only acts if this copy isn't the factory one (Home in the "sd" slot)
         if (link_feed(&ps, c, &type, &p, &len)) {
 #ifdef CYD_S3
@@ -605,6 +890,7 @@ static void pollLink()
 #endif
             g_cyd_frames_in++;
             onMessage(type, p, len);
+        }
         }
     }
     g_cyd_link_errors = ps.errors;
@@ -777,6 +1063,7 @@ static void draw(Gfx &g)
     switch (pg) {
         case P_HOME: case P_MORE: cyd_draw_home(g, S, D.page.sel < home_list().n ? D.page.sel : 0, homeAnim, pg == P_MORE); break;
         case P_LAUNCH: cyd_draw_launch(g, launchApp, launchT); break;
+        case P_INSTALL: draw_install(g); break;
         case P_MENU: {
             // the menu's tool: guess it from the title so its colour and icon show
             for (int i = 0; i < A_COUNT; i++) if (!strncmp(D.menu.title, APPS[i].name, strlen(APPS[i].name))) { icon = APPS[i].icon; acc = APPS[i].accent; }
@@ -841,11 +1128,11 @@ static void waiting()
         burn_shift(millis() / 60000, &dx, &dy);
         if (aloneApp[0]) {   // an app with no half for this screen is running below
             g.text(160 + dx, 92 + dy, aloneApp, th::f_title(), th::TEXT, lgfx::middle_center);
-            g.text(160 + dx, 124 + dy, "runs on the Cardputer: it has no", th::f_body(), th::DIM, lgfx::middle_center);
-            g.text(160 + dx, 142 + dy, "version for this screen yet", th::f_body(), th::DIM, lgfx::middle_center);
+            g.text(160 + dx, 124 + dy, "runs on Core 1: it has nothing", th::f_body(), th::DIM, lgfx::middle_center);
+            g.text(160 + dx, 142 + dy, "to show on this screen yet", th::f_body(), th::DIM, lgfx::middle_center);
         } else {
-            g.text(160 + dx, 96 + dy, "TinyDeck", th::f_huge(), th::TEXT, lgfx::middle_center);
-            g.text(160 + dx, 136 + dy, "waiting for the Cardputer...", th::f_body(), th::DIM, lgfx::middle_center);
+            g.text(160 + dx, 96 + dy, "microDeck", th::f_huge(), th::TEXT, lgfx::middle_center);
+            g.text(160 + dx, 136 + dy, "waiting for Core 1...", th::f_body(), th::DIM, lgfx::middle_center);
         }
 #ifdef CYD_S3
         char b[72];
@@ -868,9 +1155,9 @@ static void waiting()
 #ifdef CYD_FRAMES
     drawUs += micros() - t0, n++;
     if (millis() - since > 5000) {   // the frame timing on USB (no Cardputer needed)
-        char b[96];
-        int k = snprintf(b, sizeof b, "frames (waiting%s): %u us a frame, last send %u rows in %u us\n", s3_stress ? ", all resent" : "", (unsigned)(drawUs / (n ? n : 1)),
-                         (unsigned)pushRows, (unsigned)pushUs);
+        char b[128];
+        int k = snprintf(b, sizeof b, "frames (waiting%s): %u us a frame, last send %u rows in %u us after %u us for the refresh\n", s3_stress ? ", all resent" : "",
+                         (unsigned)(drawUs / (n ? n : 1)), (unsigned)pushRows, (unsigned)pushUs, (unsigned)pushWaitUs);
         USBSerial.write((const uint8_t *)b, k);
         drawUs = n = 0, since = millis();
     }
@@ -880,12 +1167,20 @@ static void waiting()
 void setup()
 {
     setCpuFrequencyMhz(240);
+#ifdef CYD_S3
+    // an app's half comes at 5 Mbaud with up to SD_WINDOW (32 KB) on its way: room for all of it while a
+    // frame is drawn and sent
+    Serial.setRxBufferSize(36864);
+#else
     Serial.setRxBufferSize(8192);
+#endif
 #ifdef CYD_S3
     prefs.begin("cyds3", true);
     s3_swapped = prefs.getBool("swap", false);
     prefs.end();
     Serial.begin(LINK_BAUD, SERIAL_8N1, s3_swapped ? CYD_LINK_A : CYD_LINK_B, s3_swapped ? CYD_LINK_B : CYD_LINK_A);
+    // the RX FIFO (128 bytes) emptied at 64, not the driver's 120: at 5 Mbaud 120 leaves the interrupt 16 us
+    Serial.setRxFIFOFull(64);
 #else
     Serial.begin(LINK_BAUD);
 #endif
@@ -930,6 +1225,7 @@ void loop()
 #endif
     static uint32_t lastFrame = millis(), lastReq = 0, lastStat = 0, frames = 0, busyUs = 0;
     pollLink();
+    sdFlashStep();
     uint32_t now = millis();
     if (linkBaud != LINK_BAUD && now - lastHeard > 3000) { Serial.updateBaudRate(LINK_BAUD); linkBaud = g_cyd_baud = LINK_BAUD; }   // the Cardputer went quiet: as at the start
     // (the home screen waits for its list: drawn before, it would show apps that aren't there, then jump)
@@ -994,6 +1290,7 @@ void loop()
     if (D.toast_t > 0) D.toast_t -= dt;
     if (D.ir_flash > 0) D.ir_flash -= dt;
     launchT += dt;
+    installTick(dt);
     // the screensaver's clock: drawn again only when the minute, the battery or a toast changes
     static uint32_t saverSig;
     static bool saverDrawn, saverToast;
@@ -1030,9 +1327,9 @@ void loop()
 #ifdef CYD_FRAMES
         static int logN;
         if (++logN % 5 == 0) {   // how the frames go (USB, for a PC that listens)
-            char b[96];
-            int n = snprintf(b, sizeof b, "frames: %u fps, drawing %u%% of core 1, last send %u rows in %u us\n", (unsigned)ci.fps, (unsigned)ci.cpu[1],
-                             (unsigned)pushRows, (unsigned)pushUs);
+            char b[128];
+            int n = snprintf(b, sizeof b, "frames: %u fps, drawing %u%% of core 1, last send %u rows in %u us after %u us for the refresh\n", (unsigned)ci.fps,
+                             (unsigned)ci.cpu[1], (unsigned)pushRows, (unsigned)pushUs, (unsigned)pushWaitUs);
             USBSerial.write((const uint8_t *)b, n);
         }
 #endif
@@ -1058,7 +1355,7 @@ void loop()
     }
     // smooth while things move, gentle otherwise (the home background drifts slowly)
     bool moving = fabsf(homeAnim.pos - D.page.sel) > 0.01f || fabsf(D.menu_hl - D.menu.sel) > 0.01f || D.toast_t > 0 || D.ir_flash > 0 ||
-                  D.page.page == P_LAUNCH || D.page.page == P_BLE || D.page.page == P_LEVEL || D.page.page == P_TEXT || D.page.page == P_SSH;
+                  D.page.page == P_LAUNCH || D.page.page == P_INSTALL || D.page.page == P_BLE || D.page.page == P_LEVEL || D.page.page == P_TEXT || D.page.page == P_SSH;
     // idle on the home screen: get the icons the next move will need ready now
 #ifdef CYD_DOUBLE_FRAME
     if (!moving) cyd_home_prewarm_step();   // every home mask, a few a frame while nothing moves

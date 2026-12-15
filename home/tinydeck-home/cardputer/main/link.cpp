@@ -109,7 +109,14 @@ static void task(void *)
     uint8_t v = LINK_PROTO;
     send(L_HELLO, &v, 1);
     for (;;) {
-        int n = uart_read_bytes(PORT, rx, sizeof rx, pdMS_TO_TICKS(10));
+        // a byte (waiting up to 10 ms), then whatever else is there: an answer is seen at once, not after
+        // the wait (the CYD's acks pace an app's copy)
+        int n = uart_read_bytes(PORT, rx, 1, pdMS_TO_TICKS(10));
+        if (n == 1) {
+            size_t av = 0;
+            uart_get_buffered_data_len(PORT, &av);
+            if (av) { int m = uart_read_bytes(PORT, rx + 1, av < sizeof rx - 1 ? av : sizeof rx - 1, 0); if (m > 0) n += m; }
+        }
         if (n > 0) s_rx_bytes += n;
         for (int i = 0; i < n; i++) {
             uint8_t type;
@@ -133,6 +140,14 @@ static void task(void *)
                     }
                     break;
                 case L_YSYS: sys_receive(g_sys, CHIP_CYD, p, len); break;
+                case L_SD_ACK: {
+                    In m;
+                    m.type = type;
+                    m.len = (uint8_t)(len < (int)sizeof m.data ? len : sizeof m.data);
+                    memcpy(m.data, p, m.len);
+                    sdapps::from_cyd(m);
+                    break;
+                }
                 default: {
                     In m;
                     m.type = type;
