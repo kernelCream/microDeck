@@ -2,11 +2,19 @@
 // Two device handles share the bus: a fast one for pixels, a slow one for reading back (the start-up
 // speed check). Chip select goes high between windows, as LovyanGFX does: the panel re-aligns on it,
 // so a glitched clock edge can't throw it off for good.
+//
+// The CYD-S3 (Hosyond ESP32-S3 2.8" IPS, CONFIG_IDF_TARGET_ESP32S3): an ILI9341V on an IPS glass, set up
+// with its maker's values and this panel's VCOM, as TinyDeck Home does (home/tinydeck-home/cyd/S3.md),
+// colours inverted (IPS), and turned 180 when Home says the deck holds it that way (NVS "cyds3"/"flip").
+// Its refresh's scan line can be read (45h): the game is sent in step with it (video.cpp).
 #include "ili9341.h"
+#include "sdkconfig.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <string.h>
@@ -15,7 +23,11 @@
 namespace lcd {
 namespace {
 
+#if CONFIG_IDF_TARGET_ESP32S3
+constexpr int P_MOSI = 11, P_MISO = 13, P_SCLK = 12, P_CS = 10, P_DC = 46, P_BL = 45;
+#else
 constexpr int P_MOSI = 13, P_MISO = 12, P_SCLK = 14, P_CS = 15, P_DC = 2, P_BL = 21;
+#endif
 spi_device_handle_t s_fast, s_slow;
 uint32_t s_hz = 40000000;
 int s_inflight;
@@ -23,6 +35,8 @@ spi_transaction_t s_tr[3];
 int s_tri;
 uint8_t s_madctl = 0xA8;   // MV | MY | BGR: the right way up on the deck (GBDuo's checked setting)
 bool s_link_cs;            // the panel link holds CS low
+bool s_flip;               // the CYD-S3 turned 180 (Home's setting): every orientation turned with it
+bool s_turned;             // the orientation in use is the turned one (the game's or the link's)
 
 #ifdef GBD_SELFTEST
 // QEMU has no model of the panel's SPI host: the pixels go nowhere, everything else runs as on the CYD.
@@ -138,9 +152,27 @@ void send_settings()
     uint8_t v = 0x55;
     cmd_data(s_fast, 0x3A, &v, 1);   // 16 bits a pixel
     cmd_data(s_fast, 0x36, &s_madctl, 1);
+#if CONFIG_IDF_TARGET_ESP32S3
+    cmd(s_fast, 0x21);               // inverted: an IPS panel
+#else
     cmd(s_fast, 0x20);               // no inversion
+#endif
     cmd(s_fast, 0x29);               // on
 }
+
+#if CONFIG_IDF_TARGET_ESP32S3
+// what TinyDeck Home learned about this board (NVS "cyds3", written by Arduino's Preferences: u8 values)
+uint8_t nvs_u8(const char *key, uint8_t dflt)
+{
+    nvs_handle_t h;
+    uint8_t v = dflt;
+    if (nvs_open("cyds3", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, key, &v) != ESP_OK) v = dflt;
+        nvs_close(h);
+    }
+    return v;
+}
+#endif
 
 }  // namespace
 
@@ -187,6 +219,34 @@ void init()
     spi_device_handle_t f80 = add(80000000), f40 = add(40000000);
     s_slow = add(16000000);
 
+#if CONFIG_IDF_TARGET_ESP32S3
+    // the maker's values for this IPS glass (read out of the demo firmware the board shipped with; LovyanGFX's
+    // left a DC bias: pictures stuck), with this panel's VCOM as Home tuned it (home/boards/cyd_s3_board.h)
+    s_flip = nvs_u8("flip", 0) != 0;
+    cmd(f40, 0x01);
+    vTaskDelay(pdMS_TO_TICKS(150));
+    static uint8_t init_cmds[] = {
+        0xCF, 3, 0x00, 0xC1, 0x30,
+        0xED, 4, 0x64, 0x03, 0x12, 0x81,
+        0xE8, 3, 0x85, 0x00, 0x78,
+        0xCB, 5, 0x39, 0x2C, 0x00, 0x34, 0x02,
+        0xF7, 1, 0x20,
+        0xEA, 2, 0x00, 0x00,
+        0xC0, 1, 0x13,
+        0xC1, 1, 0x13,
+        0xC5, 2, 0x22, 0x35,
+        0xC7, 1, 0xBD,   // (this panel's, below)
+        0xF6, 2, 0x01, 0x30,
+        0xB1, 2, 0x00, 0x1B,
+        0xF2, 1, 0x00,
+        0x26, 1, 0x01,
+        0xE0, 15, 0x0F, 0x35, 0x31, 0x0B, 0x0E, 0x06, 0x49, 0xA7, 0x33, 0x07, 0x0F, 0x03, 0x0C, 0x0A, 0x00,
+        0xE1, 15, 0x00, 0x0A, 0x0F, 0x04, 0x11, 0x08, 0x36, 0x58, 0x4D, 0x07, 0x10, 0x0C, 0x32, 0x34, 0x0F,
+        0xB6, 3, 0x08, 0xC2, 0x27,
+        0x00};
+    for (uint8_t *p = init_cmds; *p; p += 2 + p[1])
+        if (p[0] == 0xC7) p[2] = nvs_u8("vcom", 0xBD);
+#else
     // the same set-up as LovyanGFX's Panel_ILI9341 (which the library screens use over the link)
     cmd(f40, 0x01);
     vTaskDelay(pdMS_TO_TICKS(150));
@@ -209,6 +269,7 @@ void init()
         0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F,
         0xB6, 3, 0x08, 0xC2, 0x27,
         0x00};
+#endif
     for (const uint8_t *p = init_cmds; *p;) {
         uint8_t c = *p++, n = *p++;
         cmd_data(f40, c, p, n);
@@ -218,7 +279,7 @@ void init()
     vTaskDelay(pdMS_TO_TICKS(120));
     cmd(f40, 0x38);
     s_fast = f40;
-    send_settings();
+    set_rotation(false);   // (sends the settings)
     vTaskDelay(pdMS_TO_TICKS(50));
     // can it take 80 MHz? A random pattern read back exactly can't be luck.
     bool fast = check(f80);
@@ -227,12 +288,88 @@ void init()
     fill(0, 0, W, H, 0);
 }
 
+// The landscape MADCTL for an orientation: MV | MX (turned 180) or MV | MY, BGR. No ML (the refresh's
+// direction) and no MH: the panel refreshes its own rows in their order, which the game's frames are timed to.
+uint8_t madctl_for(bool turned) { return (turned ^ s_flip) ? 0x68 : 0xA8; }
+
 void set_rotation(bool turned)
 {
     wait();
     if (s_link_cs) link_end();
-    s_madctl = turned ? 0x68 : 0xA8;   // MV | MX (turned 180) or MV | MY, BGR
+    s_turned = turned ^ s_flip;
+    s_madctl = madctl_for(turned);
     send_settings();
+}
+
+bool turned_now() { return s_turned; }
+
+uint8_t link_madctl(uint8_t v)
+{
+    v &= 0x20 | 0x40 | 0x80 | 0x08;   // MV MX MY BGR: how pixels are addressed, not how the panel refreshes
+    if (s_flip) v ^= 0x40 | 0x80;     // turned 180 as Home holds the board
+    s_turned = (v & 0xC0) == 0x40;    // MV|MX: the turned way round
+    return v;
+}
+
+void portrait(bool on)
+{
+    wait();
+    if (s_link_cs) link_end();
+    uint8_t v = on ? 0x08 : s_madctl;   // 0x08: the panel's own rows and columns, BGR
+    cmd_data(s_fast, 0x36, &v, 1);
+}
+
+// a landscape row as the panel holds it: 320 pixels, 3 bytes each as it hands them back (for checking)
+bool read_row(int y, uint8_t *rgb)
+{
+    static uint8_t *in;
+    const int rl = ((1 + W * 3) + 3) & ~3;
+    if (!in) in = (uint8_t *)heap_caps_malloc(rl, MALLOC_CAP_DMA);
+    if (!in) return false;
+    wait();
+    if (s_link_cs) link_end();
+    cs(0);
+    window(s_slow, 0, y, W - 1, y);
+    cmd_raw(s_slow, 0x2E);
+    spi_transaction_t t = {};
+    t.rxlength = rl * 8;
+    t.length = 0;
+    t.rx_buffer = in;
+    t.user = (void *)1;
+    spi_device_polling_transmit(s_slow, &t);
+    cs(1);
+    memcpy(rgb, in + 1, W * 3);
+    return true;
+}
+
+int scanline()
+{
+#if CONFIG_IDF_TARGET_ESP32S3
+    // 45h: one dummy bit, then the line's high and low bytes; read twice, the two must agree
+    auto once = [] {
+        cs(0);
+        cmd_raw(s_slow, 0x45);
+        spi_transaction_t t = {};
+        t.rxlength = 24;
+        t.length = 0;
+        t.flags = SPI_TRANS_USE_RXDATA;
+        t.user = (void *)1;
+        spi_device_polling_transmit(s_slow, &t);
+        cs(1);
+        uint32_t v = (uint32_t)t.rx_data[0] << 16 | (uint32_t)t.rx_data[1] << 8 | t.rx_data[2];
+        return (int)((v >> 7) & 0x3FF);
+    };
+    wait();
+    int a = once();
+    for (int k = 0; k < 4; k++) {
+        int b = once();
+        if (b >= a && b - a <= 8) return b;
+        a = b;
+    }
+    return a;
+#else
+    return -1;
+#endif
 }
 
 void window_begin(int x, int y, int w, int h)

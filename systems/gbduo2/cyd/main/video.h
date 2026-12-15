@@ -17,6 +17,7 @@ void progress(int pct);              // a cartridge coming in (-1: hide)
 int begin_frame();                   // a buffer to draw into, or -1 (the panel is still on it: skip)
 void end_frame(int buf);
 uint32_t shown();                    // frames that reached the panel
+void stats(char *out, int n);        // for the log: frames sent since the last call, their timing
 void lock();                         // the panel, between the display task and the link
 void unlock();
 }
