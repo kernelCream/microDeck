@@ -2,7 +2,16 @@
 // times a second; this side builds the frame on core 1 and draws it in bands of rows, core 1 taking
 // one band and core 0 the next, while the DMA sends the bands before them to the panel. It watches
 // its own frame time and trades distance and detail for speed when it has to.
+// -DCYD_S3, the CYD-S3: the link at 5 Mbaud on IO43/44 (either way round), each frame sent turned in step
+// with the panel's refresh (cyd_s3_idf.cpp), and touch controls on the glass: a stick wherever the left
+// thumb lands, and on the right ACT (get in / out), RUN (BRAKE in a car), HORN and CAM.
 #include "ili9341.h"
+#ifdef CYD_S3
+#include "cyd_s3_idf.h"
+#define LINK_BAUD cyds3::link_baud()
+#else
+#define LINK_BAUD SC_BAUD
+#endif
 #include "sc.h"
 #include "render.h"
 #include "ui.h"
@@ -52,7 +61,7 @@ static void link_init()
     periph_module_reset(PERIPH_UART0_MODULE);
     periph_module_enable(PERIPH_UART0_MODULE);
     uart_config_t uc = {};
-    uc.baud_rate = SC_BAUD;
+    uc.baud_rate = LINK_BAUD;
     uc.data_bits = UART_DATA_8_BITS;
     uc.parity = UART_PARITY_DISABLE;
     uc.stop_bits = UART_STOP_BITS_1;
@@ -60,8 +69,12 @@ static void link_init()
     uc.source_clk = UART_SCLK_APB;
     uart_driver_install(PORT, 8192, 512, 0, nullptr, 0);
     for (int i = 0; i < 5 && uart_param_config(PORT, &uc) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+#ifdef CYD_S3
+    cyds3::link_pins(PORT);
+#else
     uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    uart_set_baudrate(PORT, SC_BAUD);
+#endif
+    uart_set_baudrate(PORT, LINK_BAUD);
 }
 static void send(uint8_t type, const void *p, int n)
 {
@@ -92,6 +105,9 @@ static void poll_link()
             int len;
             if (!sc_feed(&ps, rx[i], &type, &p, &len)) continue;
             s_heard = ms();
+#ifdef CYD_S3
+            cyds3::link_heard();
+#endif
             if (type == SC_STATE && len >= (int)sizeof(ScState)) {
                 const ScState &s = *(const ScState *)p;
                 if ((int)(sizeof(ScState) + s.ncar * sizeof(ScCar) + s.nped * sizeof(ScPed)) <= len) {
@@ -109,10 +125,122 @@ static void poll_link()
     }
 }
 
+#ifdef CYD_S3
+// ---------------------------------------------------------------- the touch controls
+// A stick that appears where the left thumb lands (its push, past a dead zone, is W A S D), and round
+// buttons down the right edge. Two fingers at once: the stick and a button. What is held goes to the
+// Cardputer every 16 ms while the glass is touched (SC_PAD), presses once.
+enum { TB_CAM, TB_HORN, TB_RUN, TB_ACT, TB_COUNT };
+struct TBtn { int16_t x, y, r; };
+static const TBtn TBTN[TB_COUNT] = {{292, 28, 16}, {292, 128, 17}, {244, 204, 20}, {290, 186, 25}};
+static volatile bool s_stick_on;
+static volatile int16_t s_stick_x, s_stick_y, s_stick_dx, s_stick_dy;
+static volatile uint8_t s_btn_held;   // bit per TB_
+static volatile uint32_t s_touch_at;  // the last touch (the controls fade out a while after)
+static volatile bool s_in_car;
+
+static int btn_at(int x, int y)
+{
+    for (int b = 0; b < TB_COUNT; b++) {
+        int dx = x - TBTN[b].x, dy = y - TBTN[b].y, r = TBTN[b].r + 10;   // a little bigger than drawn
+        if (dx * dx + dy * dy <= r * r) return b;
+    }
+    return -1;
+}
+
+static void touch_task(void *)
+{
+    uint8_t was_btn = 0;
+    bool any_was = false;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(16));
+        int xs[2], ys[2];
+        int n = cyds3::touch_read(xs, ys);
+        uint8_t btn = 0;
+        bool stick = false;
+        int si = -1, best = 1 << 30;   // the finger on the stick: the one nearest it, or a new one left of the buttons
+        for (int i = 0; i < n; i++) {
+            int b = btn_at(xs[i], ys[i]);
+            if (b >= 0) { btn |= 1 << b; continue; }
+            if (s_stick_on) {
+                int ex = xs[i] - (s_stick_x + s_stick_dx), ey = ys[i] - (s_stick_y + s_stick_dy), e = ex * ex + ey * ey;
+                if (e < best) { best = e; si = i; }
+            } else if (xs[i] < 214 && si < 0) si = i;   // (the right edge's gaps: nothing)
+        }
+        if (si >= 0) {
+            int i = si;
+            stick = true;
+            if (!s_stick_on) { s_stick_x = (int16_t)xs[i]; s_stick_y = (int16_t)ys[i]; s_stick_on = true; }
+            int dx = xs[i] - s_stick_x, dy = ys[i] - s_stick_y;
+            const int R = 44;   // the stick's reach: the origin follows a thumb that goes past it
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            if (d > R) {
+                s_stick_x = (int16_t)(xs[i] - dx * R / d); s_stick_y = (int16_t)(ys[i] - dy * R / d);
+                dx = xs[i] - s_stick_x; dy = ys[i] - s_stick_y;
+            }
+            s_stick_dx = (int16_t)dx; s_stick_dy = (int16_t)dy;
+        }
+        if (!stick) s_stick_on = false;
+        s_btn_held = btn;
+        bool any = n > 0;
+        if (any) s_touch_at = ms();
+        if (any || any_was) {
+            uint8_t held = 0, pressed = 0;
+            if (s_stick_on) {
+                const int DEAD = 10;
+                if (s_stick_dy < -DEAD) held |= PAD_FWD;
+                if (s_stick_dy > DEAD) held |= PAD_BACK;
+                if (s_stick_dx < -DEAD) held |= PAD_LEFT;
+                if (s_stick_dx > DEAD) held |= PAD_RIGHT;
+            }
+            if (btn & (1 << TB_RUN)) held |= PAD_SPRINT;
+            uint8_t down = btn & ~was_btn;   // pressed just now
+            if (down & (1 << TB_ACT)) pressed |= PADP_ACTION;
+            if (down & (1 << TB_CAM)) pressed |= PADP_CAM;
+            if (down & (1 << TB_HORN)) pressed |= PADP_HORN;
+            uint8_t m[2] = {held, pressed};
+            send(SC_PAD, m, 2);
+        }
+        was_btn = btn;
+        any_was = any;
+    }
+}
+
+static void controls(const Surf &s)
+{
+    uint32_t since = ms() - s_touch_at;
+    if (s_touch_at == 0) since = 0;   // shown from the start, so they are found
+    if (since > 9000) return;
+    int fade = since < 6000 ? 32 : (int)(32 - (since - 6000) * 32 / 3000);   // then they fade
+    static const char *const NAMES[TB_COUNT] = {"CAM", "HORN", "RUN", "ACT"};
+    for (int b = 0; b < TB_COUNT; b++) {
+        const TBtn &t = TBTN[b];
+        if (t.y + t.r < s.y0 || t.y - t.r >= s.y1) continue;
+        if (b == TB_HORN && !s_in_car) continue;
+        bool on = s_btn_held & (1 << b);
+        ui::disc(s, t.x, t.y, t.r, on ? 0xFFD04A : 0x0A0E14, (on ? 22 : 14) * fade / 32);
+        ui::disc(s, t.x, t.y, t.r - 2, on ? 0xFFD04A : 0x1A2230, (on ? 16 : 10) * fade / 32);
+        const char *w = b == TB_RUN && s_in_car ? "BRAKE" : b == TB_ACT && s_in_car ? "EXIT" : NAMES[b];
+        int tw = ui::text_w(w, 0);
+        ui::text(s, t.x - tw / 2, t.y + 4, w, on ? 0x101010 : 0xF0F0F0, 0, 1, !on, fade);
+    }
+    if (s_stick_on) {
+        int cx = s_stick_x, cy = s_stick_y;
+        if (cy + 44 >= s.y0 && cy - 44 < s.y1) {
+            ui::disc(s, cx, cy, 40, 0x0A0E14, 10);
+            ui::disc(s, cx + s_stick_dx, cy + s_stick_dy, 18, 0xF0F0F0, 16);
+        }
+    }
+}
+#endif
+
 // the words over the 3D: the district's name when you arrive, what you can do
 static void overlay(uint16_t *col, int y0, int y1)
 {
     Surf s{col, SCR_W, y0, y1, true};
+#ifdef CYD_S3
+    controls(s);
+#endif
     if (s_card[0] && s_card_t < s_card_len) {
         float a = fminf(1, fminf(s_card_t * 3, (s_card_len - s_card_t) * 2));
         if (y0 < 70) {
@@ -186,6 +314,9 @@ extern "C" void app_main()
         const esp_partition_t *home = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
         if (home && home != esp_ota_get_running_partition()) { esp_ota_set_boot_partition(home); esp_restart(); }
     }
+#ifdef CYD_S3
+    nvs_flash_init();   // (what Home learned about the board: which way round the link is, the panel's VCOM)
+#endif
     link_init();
     esp_task_wdt_config_t wc = {};
     wc.timeout_ms = 5000;
@@ -194,6 +325,9 @@ extern "C" void app_main()
     esp_task_wdt_add(nullptr);
     nvs_flash_init();
     lcd::init();
+#ifdef CYD_S3
+    if (cyds3::touch_begin()) xTaskCreatePinnedToCore(touch_task, "touch", 3072, nullptr, 4, nullptr, 0);
+#endif
     for (int i = 0; i < 4; i++) s_col[i] = (uint16_t *)heap_caps_malloc(SCR_W * BAND * 2, MALLOC_CAP_DMA);
     for (int i = 0; i < 2; i++) s_z[i] = (uint32_t *)heap_caps_malloc(SCR_W * BAND * 4, MALLOC_CAP_8BIT);
     bool ok = s_col[0] && s_col[1] && s_col[2] && s_col[3] && s_z[0] && s_z[1] && rnd::init();
@@ -221,6 +355,9 @@ extern "C" void app_main()
         t += dt;
         s_card_t += dt;
         uint32_t now = ms();
+#ifdef CYD_S3
+        if (!s_heard) cyds3::link_try_other(PORT);   // nothing heard yet: maybe the wires are the other way round
+#endif
         if (s_frames_in != frames_seen) { frames_seen = s_frames_in; frames_at = now; }
         else if (now - frames_at > 2500 && s_frames_in) { frames_at = now; link_init(); }
         if (now - s_heard > 1500 && now - req_at > 1000) { req_at = now; send(SC_REQ, nullptr, 0); }
@@ -232,6 +369,13 @@ extern "C" void app_main()
         const ScState &st = *(const ScState *)frame;
         const ScCar *cars = (const ScCar *)(frame + sizeof(ScState));
         const ScPed *peds = (const ScPed *)(frame + sizeof(ScState) + st.ncar * sizeof(ScCar));
+#ifdef CYD_S3
+        {   // the buttons say what they do: in a car, BRAKE and EXIT (and the horn)
+            bool in = false;
+            for (int i = 0; i < st.ncar; i++) in |= (cars[i].flags & CF_PLAYER) != 0;
+            s_in_car = in;
+        }
+#endif
         int64_t t0 = esp_timer_get_time();
         rnd::frame(st, cars, peds, t);
         int64_t t1 = esp_timer_get_time();

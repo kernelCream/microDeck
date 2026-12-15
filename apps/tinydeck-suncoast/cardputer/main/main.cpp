@@ -19,6 +19,7 @@
 #include "hud.h"
 #include "sc.h"
 #include "nvs_flash.h"
+#include "nvs.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -40,10 +41,15 @@ static constexpr uart_port_t PORT = UART_NUM_1;
 static volatile int s_cyd_fps = -1;
 static volatile uint32_t s_heard;
 static bool s_up;
+static volatile uint8_t s_pad_held, s_pad_pressed;   // the CYD-S3's touch controls
+static volatile uint32_t s_pad_at;
 static void link_start()
 {
     uart_config_t cfg = {};
-    cfg.baud_rate = SC_BAUD;
+    uint8_t kind = 0;   // the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud
+    nvs_handle_t h;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    cfg.baud_rate = kind == 2 ? SC_BAUD_S3 : SC_BAUD;
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;
@@ -89,6 +95,7 @@ static void link_poll()
                 if (len >= 7) { hud::g_cyd_build = p[4]; hud::g_cyd_frame = p[5]; hud::g_cyd_detail = p[6]; hud::g_cyd_tris = p[1] * 32; }
             }
             else if (type == SC_REQ) link_send(SC_HELLO, nullptr, 0);
+            else if (type == SC_PAD && len >= 2) { s_pad_held = p[0]; s_pad_pressed = s_pad_pressed | p[1]; s_pad_at = hw::millis(); }
         }
 }
 
@@ -138,9 +145,22 @@ static void game_task(void *)
         k.left = is_held(h, K_A) || is_held(h, K_COMMA);
         k.right = is_held(h, K_D) || is_held(h, K_SLASH);
         k.sprint = is_held(h, K_SPACE);
+        // and the touch controls on the CYD-S3 (held ones go quiet if the CYD does)
+        link_poll();
+        if (s_pad_at && hw::millis() - s_pad_at < 150) {
+            uint8_t ph = s_pad_held;
+            k.fwd |= (ph & PAD_FWD) != 0; k.back |= (ph & PAD_BACK) != 0;
+            k.left |= (ph & PAD_LEFT) != 0; k.right |= (ph & PAD_RIGHT) != 0;
+            k.sprint |= (ph & PAD_SPRINT) != 0;
+        }
+        if (uint8_t pp = s_pad_pressed) {
+            s_pad_pressed = 0;
+            if (pp & PADP_ACTION) k.action = true;
+            if (pp & PADP_CAM) k.cam = true;
+            if (pp & PADP_HORN) { k.horn = true; sound::beep(392, 0.25f, 0.5f); }
+        }
         sim::step(dt, k);
         // to the CYD: the state, and words when they change
-        link_poll();
         int n = sim::pack(pkt, sizeof pkt);
         link_send(SC_STATE, pkt, n);
         if (sim::W.district != last_district) {
