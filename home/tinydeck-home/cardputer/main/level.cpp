@@ -30,7 +30,7 @@ public:
         edge_ = fabsf(az) < 0.55f;
         float p, r;
         if (!edge_) {
-            p = atan2f(ay, az) * 57.29578f;
+            p = atan2f(-ay, az) * 57.29578f;   // the far edge raised: the bubble goes up (it rose toward the user before)
             r = atan2f(-ax, az) * 57.29578f;
         } else {
             p = 0;
@@ -43,6 +43,9 @@ public:
         fr_ += (r - fr_) * fminf(1, dt * 8);
         rp_ = fp_ - zp_;
         rr_ = fr_ - zr_;
+        // the CYD follows at 50 Hz (the pages' own sync is every 0.2 s: a bubble jumping five times a second)
+        send_t_ -= dt;
+        if (send_t_ <= 0) { send_t_ = 0.02f; sync(false); }
     }
     bool animating() override { return true; }
     void draw(Gfx &g) override
@@ -91,7 +94,7 @@ public:
     }
 
 private:
-    float fp_ = 0, fr_ = 0, rp_ = 0, rr_ = 0, zp_ = 0, zr_ = 0;
+    float fp_ = 0, fr_ = 0, rp_ = 0, rr_ = 0, zp_ = 0, zr_ = 0, send_t_ = 0;
     bool hold_ = false, ok_ = true, edge_ = false;
 };
 

@@ -30,6 +30,7 @@ APPS = [
     ('Groove', 'Groovebox + Beat Quest', D + '/home/tinydeck-home/release/builtin/groove.bin', D + '/apps/tinydeck-groove/cyd/.pio/build/cyd/firmware.bin'),
     ('Rollaway', 'A marble that rolls between the screens', D + '/apps/tinydeck-rollaway/cardputer/build/rollaway.bin', ''),
     ('SnakeByte', 'Learn Python', D + '/home/tinydeck-home/release/builtin/snakebyte.bin', D + '/systems/cyd-mirror/.pio/build/cyd-p1/firmware.bin'),
+    ('Academy', 'Thousands of free courses, offline', D + '/apps/tinydeck-academy/cardputer/build/academy.bin', D + '/apps/tinydeck-academy/cyd/build/academy_cyd.bin'),
 ]
 # the CYD-S3 halves of the apps ported to it
 S3 = {'Maps': D + '/apps/tinydeck-maps/cyd/.pio/build/cyd-s3/firmware.bin',
@@ -38,9 +39,21 @@ S3 = {'Maps': D + '/apps/tinydeck-maps/cyd/.pio/build/cyd-s3/firmware.bin',
       'Groove': D + '/apps/tinydeck-groove/cyd/.pio/build/cyd-s3/firmware.bin',
       'Code': D + '/apps/tinydeck-code/cyd/build_s3/tdcode_cyd.bin',
       'Rollaway': D + '/apps/tinydeck-rollaway/cyd/.pio/build/cyd-s3/firmware.bin',
-      'Pinball': D + '/apps/tinydeck-pinball/cyd/.pio/build/cyd-s3/firmware.bin'}
+      'Pinball': D + '/apps/tinydeck-pinball/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Notes': D + '/apps/tinydeck-notes/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Etsy': D + '/apps/tinydeck-etsy/cyd/.pio/build/cyd-s3/firmware.bin',
+      'MicroAI': D + '/apps/tinydeck-microai/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Keeper': D + '/apps/tinydeck-keeper/cyd/.pio/build/cyd-s3/firmware.bin',
+      'Sky': D + '/apps/tinydeck-sky/cyd/build_s3/sky_cyd.bin',
+      'Suncoast': D + '/apps/tinydeck-suncoast/cyd/build_s3/suncoast_cyd.bin',
+      'Academy': D + '/apps/tinydeck-academy/cyd/build_s3/academy_cyd.bin',
+      'Umbra': D + '/apps/tinydeck-umbra/cyd/build_s3/umbra_cyd.bin'}
 shutil.rmtree(OUT, ignore_errors=True)
+missing = []
 for name, tag, cp, cyd in APPS:
+    if not os.path.exists(cp):   # not built on this machine: left out (the card keeps the copy it has)
+        missing.append(name)
+        continue
     d = os.path.join(OUT, name)
     os.makedirs(d)
     shutil.copy(cp, os.path.join(d, 'cardputer.bin'))
@@ -50,3 +63,5 @@ for name, tag, cp, cyd in APPS:
         shutil.copy(S3[name], os.path.join(d, 'cyd-s3.bin'))
     open(os.path.join(d, 'info.txt'), 'w').write('name=%s\ntagline=%s\n' % (name, tag) + ('icon=moon\naccent=#FF5A36\n' if name == 'Rollaway' else ''))
     print('%-6s cardputer %4d KB  cyd %4d KB' % (name, os.path.getsize(cp) // 1024, os.path.getsize(cyd) // 1024 if os.path.exists(cyd) else 0))
+if missing:
+    print('not built here, left out: ' + ', '.join(missing))

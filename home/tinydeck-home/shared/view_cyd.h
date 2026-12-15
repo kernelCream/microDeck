@@ -16,7 +16,8 @@ struct CydData {
     int nalerts = 0;
     BleDev ble[40];
     int nble = 0;
-    float pitch = 0, roll = 0;
+    float pitch = 0, roll = 0;               // the level as drawn: gliding toward the Cardputer's reading
+    float pitch_to = 0, roll_to = 0;         // the Cardputer's reading (50 a second)
     bool level_hold = false, level_edge = false;
     int ir_brand = 0, ir_sent = -1;
     bool ir_ok = true;

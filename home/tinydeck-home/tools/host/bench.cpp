@@ -25,6 +25,11 @@ int main()
         float k = (f % 30) / 30.0f;
         for (int b = 0; b < 16; b++) { cyd.fillScreen(0); Gfx g{&cyd, b * 15}; draw_tile(g, f / 30 % A_COUNT, 160, 104, (int)(92 + 40 * k), APPS[f / 30 % A_COUNT].accent, 1); }
     }));
+    printf("CYD level         %.3f ms/frame\n", timeit(600, [&](int f) {
+        CydData d;
+        d.roll = 8 * sinf(f * 0.05f), d.pitch = 6 * cosf(f * 0.04f);
+        for (int b = 0; b < 16; b++) { cyd.fillScreen(0); Gfx g{&cyd, b * 15}; cyd_draw_level(g, st, d, APPS[A_LEVEL].accent); }
+    }));
     printf("Cardputer scroll  %.3f ms/frame\n", timeit(600, [&](int f) {
         int sel = (f / 15) % A_COUNT; float pos = sel - 1 + (f % 15) / 15.0f;
         cp.fillScreen(0); Gfx g{&cp, 0}; cp_draw_home(g, st, pos, sel);

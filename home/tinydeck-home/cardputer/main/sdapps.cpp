@@ -335,7 +335,14 @@ static void start_it(bool cyd_side, const std::string &name, const std::string &
         }
     }
     nvs_handle_t h;
-    if (nvs_open("tdk", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "mode", 0); nvs_commit(h); nvs_close(h); }
+    if (nvs_open("tdk", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "mode", 0);
+        // which CYD is up there (CYDK_*): an app's Cardputer half reads it ("tdk"/"cydkind") to run its link
+        // at the speed its CYD half for that board uses (5 Mbaud on a CYD-S3, 2 on the others)
+        if (lnk::cyd_alive()) nvs_set_u8(h, "cydkind", lnk::cyd_kind());
+        nvs_commit(h);
+        nvs_close(h);
+    }
     if (esp_ota_set_boot_partition(part) != ESP_OK) return;
     vTaskDelay(pdMS_TO_TICKS(50));
     esp_restart();
