@@ -9,6 +9,7 @@
 #include <string.h>
 
 #define WR_BAUD 2000000
+#define WR_BAUD_S3 5000000   // a CYD-S3 (TinyDeck Home says so: NVS "tdk"/"cydkind" = 2)
 #define WR_MAXPAY 1100
 #define WR_LIST_MAX 24000        // the biggest display list the CYD takes
 

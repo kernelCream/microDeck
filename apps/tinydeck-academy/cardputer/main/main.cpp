@@ -14,6 +14,7 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "nvs_flash.h"
+#include "nvs.h"
 #include "esp_timer.h"
 #include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
@@ -72,7 +73,10 @@ static void link_start()
     s_tx = xSemaphoreCreateMutex();
     s_touch = xQueueCreate(32, sizeof(Touch));
     uart_config_t cfg = {};
-    cfg.baud_rate = WR_BAUD;
+    uint8_t kind = 0;   // the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud
+    nvs_handle_t h;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    cfg.baud_rate = kind == 2 ? WR_BAUD_S3 : WR_BAUD;
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;

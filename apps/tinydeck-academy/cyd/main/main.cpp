@@ -2,7 +2,15 @@
 // in the Liberation fonts and pictures, already laid out) and the cursor; this side draws them with
 // the outline fonts, asks for the pictures it hasn't got, redraws only the bands that changed and
 // sends back touches.
+// -DCYD_S3, the CYD-S3: the link at 5 Mbaud on IO43/44 (either way round; pictures come in twice as fast),
+// capacitive touch, and the changed rows sent turned, in step with the panel's refresh (cyd_s3_idf.cpp).
 #include "ili9341.h"
+#ifdef CYD_S3
+#include "cyd_s3_idf.h"
+#define LINK_BAUD cyds3::link_baud()
+#else
+#define LINK_BAUD WR_BAUD
+#endif
 #include "wr.h"
 #include "render.h"
 #include "driver/uart.h"
@@ -62,7 +70,7 @@ static void link_init()
     periph_module_reset(PERIPH_UART0_MODULE);
     periph_module_enable(PERIPH_UART0_MODULE);
     uart_config_t uc = {};
-    uc.baud_rate = WR_BAUD;
+    uc.baud_rate = LINK_BAUD;
     uc.data_bits = UART_DATA_8_BITS;
     uc.parity = UART_PARITY_DISABLE;
     uc.stop_bits = UART_STOP_BITS_1;
@@ -70,8 +78,12 @@ static void link_init()
     uc.source_clk = UART_SCLK_APB;
     uart_driver_install(PORT, 16384, 1024, 0, nullptr, 0);
     for (int i = 0; i < 5 && uart_param_config(PORT, &uc) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+#ifdef CYD_S3
+    cyds3::link_pins(PORT);
+#else
     uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    uart_set_baudrate(PORT, WR_BAUD);
+#endif
+    uart_set_baudrate(PORT, LINK_BAUD);
 }
 
 // two lists: the one shown and the one arriving
@@ -145,6 +157,9 @@ static void on_frame(uint8_t type, const uint8_t *p, int len)
 {
     s_frames_in++;
     s_heard_at = ms();
+#ifdef CYD_S3
+    cyds3::link_heard();
+#endif
     switch (type) {
         case W_BEGIN:
             if (len < 4) return;
@@ -210,6 +225,15 @@ static void poll_link(int wait_ms)
 }
 
 // ---------------------------------------------------------------- touch (XPT2046, TinyDeck Groove's calibration)
+#ifdef CYD_S3
+static bool touch_xy(int *x, int *y)   // the CYD-S3's capacitive glass: the first finger
+{
+    int xs[2], ys[2];
+    if (!cyds3::touch_read(xs, ys)) return false;
+    *x = xs[0], *y = ys[0];
+    return true;
+}
+#else
 static const gpio_num_t T_CLK = GPIO_NUM_25, T_MOSI = GPIO_NUM_32, T_MISO = GPIO_NUM_39, T_CS = GPIO_NUM_33;
 static float cal[6];
 static bool cal_ok;
@@ -252,6 +276,7 @@ static bool touch_xy(int *x, int *y)
     *y = sy < 0 ? 0 : sy > 239 ? 239 : sy;
     return true;
 }
+#endif
 static void touch_task(void *)
 {
     bool down = false;
@@ -335,6 +360,11 @@ static void splash()
 extern "C" void app_main()
 {
     s_tx = xSemaphoreCreateMutex();
+#ifdef CYD_S3
+    nvs_flash_init();   // (what Home learned about the board: which way round the link is, the panel's VCOM)
+    link_init();
+    cyds3::touch_begin();
+#else
     link_init();
     if (nvs_flash_init() == ESP_OK) {
         nvs_handle_t h;
@@ -352,6 +382,7 @@ extern "C" void app_main()
     g.mode = GPIO_MODE_INPUT;
     gpio_config(&g);
     gpio_set_level(T_CS, 1);
+#endif
 
     lcd::init();
     for (auto &b : s_band) b = (uint16_t *)heap_caps_malloc(WR_W * rnd::BAND * 2, MALLOC_CAP_DMA);
@@ -377,6 +408,13 @@ extern "C" void app_main()
     for (;;) {
         poll_link(10);
         uint32_t now = ms();
+#ifdef CYD_S3
+        if (!s_frames_in) {   // nothing heard yet: maybe the wires are the other way round
+            xSemaphoreTake(s_tx, portMAX_DELAY);
+            cyds3::link_try_other(PORT);
+            xSemaphoreGive(s_tx);
+        }
+#endif
         // nothing heard for 2 s: the link again from scratch
         if (s_frames_in != frames_seen) { frames_seen = s_frames_in; frames_at = now; }
         else if (now - frames_at > 2000) {
