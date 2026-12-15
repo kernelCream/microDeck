@@ -19,6 +19,14 @@ class Link:
     """The USB port opened raw: pyserial's open can tip the ESP32-S3 into its download mode, so the
     control lines are cleared by hand (RTS first, then DTR) before anything is sent."""
     def __init__(self, port):
+        self.buf = b''
+        if os.name == 'nt':   # Windows (COMn): pyserial, with DTR and RTS low before the port opens
+            self.s = serial.Serial()
+            self.s.port, self.s.baudrate, self.s.timeout = port, 115200, 0.05
+            self.s.write_timeout = 3   # an app that isn't Home doesn't read the USB port: say so, don't hang
+            self.s.dtr = self.s.rts = False
+            self.s.open()
+            return
         import termios, fcntl, struct
         self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         TIOCMBIC, TIOCM_RTS, TIOCM_DTR = 0x5417, 0x004, 0x002
@@ -49,7 +57,10 @@ class Link:
         except BlockingIOError: return b''
     def call(self, cmd, payload, wait=5.0):
         for attempt in range(4):
-            self.s.write(frame(cmd, payload))
+            try:
+                self.s.write(frame(cmd, payload))
+            except serial.SerialTimeoutException:
+                raise SystemExit('the Cardputer is not reading USB: go back to TinyDeck Home (hold G0 2 s), then try again')
             t0 = time.time()
             while time.time() - t0 < wait:
                 self.buf += self.s.read(256)
