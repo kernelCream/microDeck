@@ -6,7 +6,15 @@
 //   core 0   draws the prepared frame band by band and sends each band to the panel by DMA
 //
 // Touch: drag to look around, tap a star / planet / nebula to pick it (the Cardputer tells you about it).
+// -DCYD_S3, the CYD-S3: the link at 5 Mbaud on IO43/44 (either way round), capacitive touch with two
+// fingers (pinch to zoom), and each frame sent turned, in step with the panel's refresh (cyd_s3_idf.cpp).
 #include "ili9341.h"
+#ifdef CYD_S3
+#include "cyd_s3_idf.h"
+#define LINK_BAUD cyds3::link_baud()
+#else
+#define LINK_BAUD SK_BAUD
+#endif
 #include "sky.h"
 #include "sky_render.h"
 #include "driver/uart.h"
@@ -77,6 +85,9 @@ static bool poll_link(int wait_ms)
             int len;
             if (!sk_feed(&ps, rx[i], &type, &p, &len)) continue;
             s_frames_in = s_frames_in + 1;
+#ifdef CYD_S3
+            cyds3::link_heard();
+#endif
             if (type == SK_VIEW && len == (int)sizeof(sk_view_t)) {
                 memcpy(&s_view, p, sizeof s_view);
                 fresh = true; s_have_view = true; s_view_at = ms();
@@ -97,7 +108,7 @@ static void link_init()
     periph_module_reset(PERIPH_UART0_MODULE);
     periph_module_enable(PERIPH_UART0_MODULE);
     uart_config_t uc = {};
-    uc.baud_rate = SK_BAUD;
+    uc.baud_rate = LINK_BAUD;
     uc.data_bits = UART_DATA_8_BITS;
     uc.parity = UART_PARITY_DISABLE;
     uc.stop_bits = UART_STOP_BITS_1;
@@ -105,11 +116,16 @@ static void link_init()
     uc.source_clk = UART_SCLK_APB;
     uart_driver_install(PORT, 8192, 1024, 0, nullptr, 0);
     for (int i = 0; i < 5 && uart_param_config(PORT, &uc) != ESP_OK; i++) vTaskDelay(pdMS_TO_TICKS(10));
+#ifdef CYD_S3
+    cyds3::link_pins(PORT);
+#else
     uart_set_pin(PORT, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    uart_set_baudrate(PORT, SK_BAUD);
+#endif
+    uart_set_baudrate(PORT, LINK_BAUD);
 }
 
 // ---------------------------------------------------------------- touch (XPT2046, TinyDeck Groove's calibration)
+#ifndef CYD_S3
 static const gpio_num_t T_CLK = GPIO_NUM_25, T_MOSI = GPIO_NUM_32, T_MISO = GPIO_NUM_39, T_CS = GPIO_NUM_33;
 static float cal[6];
 static bool cal_ok;
@@ -153,9 +169,60 @@ static bool touch_xy(int *x, int *y)
     *y = sy < 0 ? 0 : sy > 239 ? 239 : sy;
     return true;
 }
+#endif
 
 struct Tap { int16_t x, y; };
 static QueueHandle_t s_taps;
+#ifdef CYD_S3
+// The capacitive screen: one finger drags the sky round and taps pick, as on the classic CYD; two fingers
+// pinch the field of view (the Cardputer is told the spread's ratio; it lets go of the drag meanwhile).
+static void touch_task(void *)
+{
+    bool down = false, pinch = false;
+    int x0 = 0, y0 = 0, lx = 0, ly = 0, moved = 0;
+    float spread0 = 0;
+    uint32_t t0 = 0;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(12));
+        int xs[2], ys[2];
+        int n = cyds3::touch_read(xs, ys);
+        if (n == 2) {
+            float dx = (float)(xs[1] - xs[0]), dy = (float)(ys[1] - ys[0]), s = sqrtf(dx * dx + dy * dy);
+            if (down && !pinch) {   // the drag ends where it was
+                uint8_t m[5] = {0, (uint8_t)lx, (uint8_t)(lx >> 8), (uint8_t)ly, (uint8_t)(ly >> 8)};
+                send(SK_TOUCH, m, 5);
+            }
+            if (!pinch) { pinch = true; spread0 = s; }
+            else if (s > 20 && spread0 > 20 && fabsf(s - spread0) > 3) {
+                int r = (int)(spread0 / s * 1000);   // fingers apart: a narrower field (zoom in)
+                r = r < 500 ? 500 : r > 2000 ? 2000 : r;
+                uint8_t m[2] = {(uint8_t)r, (uint8_t)(r >> 8)};
+                send(SK_ZOOM, m, 2);
+                spread0 = s;
+            }
+            down = true;
+            moved = 100;   // not a tap
+            continue;
+        }
+        if (n == 1 && pinch) { down = false; continue; }   // one finger left from a pinch: nothing until it lifts
+        if (n == 0) pinch = false;
+        bool d = n == 1;
+        int x = xs[0], y = ys[0];
+        if (d) {
+            if (!down) { x0 = x; y0 = y; t0 = ms(); moved = 0; }
+            moved = moved > abs(x - x0) + abs(y - y0) ? moved : abs(x - x0) + abs(y - y0);
+            uint8_t m[5] = {(uint8_t)(down ? 2 : 1), (uint8_t)x, (uint8_t)(x >> 8), (uint8_t)y, (uint8_t)(y >> 8)};
+            send(SK_TOUCH, m, 5);
+            lx = x; ly = y;
+        } else if (down) {
+            uint8_t m[5] = {0, (uint8_t)lx, (uint8_t)(lx >> 8), (uint8_t)ly, (uint8_t)(ly >> 8)};
+            send(SK_TOUCH, m, 5);
+            if (moved < 10 && ms() - t0 < 500) { Tap t = {(int16_t)x0, (int16_t)y0}; xQueueSend(s_taps, &t, 0); }
+        }
+        down = d;
+    }
+}
+#else
 static void touch_task(void *)
 {
     bool down = false;
@@ -179,6 +246,7 @@ static void touch_task(void *)
         down = d;
     }
 }
+#endif
 
 // ---------------------------------------------------------------- frames on two cores
 static SkyFrame *F[2];
@@ -230,6 +298,11 @@ static void waiting_frame(SkyFrame &f, uint32_t now)
 extern "C" void app_main()
 {
     s_tx = xSemaphoreCreateMutex();
+#ifdef CYD_S3
+    nvs_flash_init();   // (what Home learned about the board: which way round the link is, the panel's VCOM)
+    link_init();
+    cyds3::touch_begin();
+#else
     link_init();
     if (nvs_flash_init() == ESP_OK) {
         nvs_handle_t h;
@@ -247,6 +320,7 @@ extern "C" void app_main()
     g.mode = GPIO_MODE_INPUT;
     gpio_config(&g);
     gpio_set_level(T_CS, 1);
+#endif
 
     lcd::init();
     for (auto &b : bands) b = (uint16_t *)heap_caps_malloc(SKW * SK_BAND * 2, MALLOC_CAP_DMA);
@@ -272,6 +346,13 @@ extern "C" void app_main()
         bool fresh = poll_link(s_have_view ? 10 : 30);
         uint32_t now = ms();
         // nothing intelligible for 2 s: the link again from scratch
+#ifdef CYD_S3
+        if (!s_frames_in) {   // nothing heard yet: maybe the wires are the other way round
+            xSemaphoreTake(s_tx, portMAX_DELAY);
+            cyds3::link_try_other(PORT);
+            xSemaphoreGive(s_tx);
+        }
+#endif
         if (s_frames_in != frames_seen) { frames_seen = s_frames_in; frames_at = now; }
         else if (now - frames_at > 2000) {
             frames_at = now;

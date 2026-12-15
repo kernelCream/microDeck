@@ -149,6 +149,7 @@ static void rx_task(void *)
             if (type == SK_TOUCH && len >= 5) { Touch t = {p[0], (int16_t)(p[1] | p[2] << 8), (int16_t)(p[3] | p[4] << 8)}; xQueueSend(s_touch, &t, 0); }
             else if (type == SK_PICK && len >= 3) { Pick k = {p[0], (uint16_t)(p[1] | p[2] << 8)}; xQueueSend(s_pick, &k, 0); }
             else if (type == SK_FPS && len >= 3) { s_cyd_fps = p[0]; s_cyd_ms[0] = p[1]; s_cyd_ms[1] = p[2]; }
+            else if (type == SK_ZOOM && len >= 2) { Touch t = {3, (int16_t)(p[0] | p[1] << 8), 0}; xQueueSend(s_touch, &t, 0); }
             else if (type == SK_REQ) { uint8_t b = (uint8_t)(SET.bright * 255 / 100); send(SK_BRIGHT, &b, 1); }
         }
     }
@@ -160,7 +161,10 @@ static void link_start()
     s_touch = xQueueCreate(16, sizeof(Touch));
     s_pick = xQueueCreate(4, sizeof(Pick));
     uart_config_t cfg = {};
-    cfg.baud_rate = SK_BAUD;
+    uint8_t kind = 0;   // the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud
+    nvs_handle_t h;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    cfg.baud_rate = kind == 2 ? SK_BAUD_S3 : SK_BAUD;
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;
@@ -716,6 +720,10 @@ static void main_task(void *)
                 if (abs(t.x - tx0) + abs(t.y - ty0) > 6) SET.flags &= ~VF_TRACK;
                 tlx = t.x; tly = t.y;
             } else if (t.state == 0) tdown = false;
+            else if (t.state == 3 && t.x > 0) {   // a pinch: the field of view by the ratio of the fingers' spread
+                SET.fov = fminf(220, fmaxf(1, SET.fov * (t.x / 1000.0f)));
+                tdown = false;
+            }
         }
         Pick pk;
         while (xQueueReceive(s_pick, &pk, 0) == pdTRUE) {

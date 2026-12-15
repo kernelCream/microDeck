@@ -11,6 +11,7 @@
 #include <math.h>
 
 #define SK_BAUD 2000000
+#define SK_BAUD_S3 5000000   // a CYD-S3 (TinyDeck Home says so: NVS "tdk"/"cydkind" = 2)
 
 enum SkBody : uint8_t { SB_SUN, SB_MOON, SB_MERCURY, SB_VENUS, SB_MARS, SB_JUPITER, SB_SATURN, SB_URANUS, SB_NEPTUNE, SB_COUNT };
 
@@ -48,6 +49,7 @@ enum {
     SK_TOUCH = 0x41,     // CYD -> Cardputer: u8 state (1 down, 2 move, 0 up), s16 x, s16 y (CYD pixels)
     SK_PICK = 0x42,      // CYD -> Cardputer: u8 kind, u16 id (what was tapped; kind 0 = nothing)
     SK_FPS = 0x43,       // CYD -> Cardputer: u8 fps, u8 ms
+    SK_ZOOM = 0x44,      // CYD -> Cardputer: u16 x1000, the field of view times this (two fingers pinching)
 };
 
 #define SK_MAXPAY 400
