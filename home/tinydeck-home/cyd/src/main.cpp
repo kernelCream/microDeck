@@ -30,125 +30,166 @@ static Screen screen(320, 240, 24);
 // Whole frames on two cores (the CYD-S3). Core 1 (the loop) draws in fast internal strips and builds the
 // frame in PSRAM (two full frames there: Screen::begin_frames); core 0 (pusherTask) sends the frame before
 // meanwhile. The panel's DMA can't read PSRAM safely (the cache isn't written back for it), so core 0 copies
-// each piece into one of two small internal buffers and sends it by DMA while copying the next: the copy is
-// several times faster than the panel's 80 MHz SPI, so it is hidden. Only the strips that changed go.
-//
-// In step with the refresh. The ILI9341V is a portrait panel on its side: it refreshes its own rows, which
-// are the landscape picture's columns, so its refresh sweeps across the picture sideways, ~70 times a second.
-// A frame written in landscape rows always had the sweep crossing it somewhere, and anything moving sideways
-// (the dock's icons, the carousel) showed cut in two, more or less as the timing drifted. So a frame goes in
-// the panel's own row order (each piece turned on its way into the bounce buffer), the same way the sweep
-// runs, and starts at a moment from which the two can't meet (frameStartWait).
-static const int BOUNCE_PX = CYD_W * 24;   // pixels in each bounce buffer
+// each 24-row piece into one of two small internal buffers and sends it by DMA while copying the next: the
+// copy is several times faster than the panel's 80 MHz SPI, so it is hidden. Only strips that changed go.
+static const int BOUNCE_ROWS = 24;
 static uint16_t *bounce[2];
 static QueueHandle_t pushQ;
 static SemaphoreHandle_t pushFree;   // given while no frame is being sent
-static volatile uint32_t pushUs, pushRows, pushWaitUs;   // the last frame: sending time, its rows, the wait before (USB log)
+static volatile uint32_t pushUs, pushRows;   // the last frame's sending time and size (the USB log)
 struct PushJob { const uint16_t *frame; uint32_t mask; int band; };
 
-// The refresh, measured at start. lines: scan lines in one refresh (the panel's 320 rows and its porches);
-// periodUs 0: the scan line can't be read, and frames go as they come.
-struct Refresh { uint32_t periodUs = 0; int lines = 0, index = 0; };
-static Refresh refresh;
-// the scan line (Get Scanline, 0x45): `index` bytes before its two. Its bytes are read one after the other: a
-// line that ticks over in between (255 -> 256) reads wrong. Two reads that agree are believed.
-static int scanLineAt(int index)
+// Where the panel's refresh is: its scan line (ILI9341V 45h: the line's high byte, then its low byte; no dummy
+// byte first, unlike the Cardputer's ST7789). It climbs ~38 us a row to 320 and a short porch, then starts
+// again (~79 Hz). Two reads that agree are believed (a line that ticks over between the bytes reads wrong).
+static int s3_scanline_once()
 {
-    auto once = [index] {
-        uint32_t v = tft.getPanel()->readCommand(0x45, index, 2);
-        return (int)(((v & 0xFF) << 8 | (v >> 8 & 0xFF)) & 0x3FF);
-    };
-    int a = once();
+    uint32_t sl = tft.getPanel()->readCommand(0x45, 0, 2);
+    return (int)(((sl & 0xFF) << 8 | (sl >> 8 & 0xFF)) & 0x3FF);
+}
+static int s3_scanline()
+{
+    int a = s3_scanline_once();
     for (int k = 0; k < 4; k++) {
-        int b = once();
+        int b = s3_scanline_once();
         if (b >= a && b - a <= 8) return b;
         a = b;
     }
     return a;
 }
-// How long a refresh takes, from three wraps of the scan line (~45 ms). Whether the reply starts with a dummy
-// byte isn't the same on every ILI9341: the reading whose line climbs and wraps like a refresh is the one.
+
+// The panel is portrait: it refreshes its own rows, one after another, and each of them is a column of the
+// landscape picture. A frame written row by row in landscape always had the refresh sweeping across it
+// somewhere, so anything moving sideways (the dock, the carousel) showed a seam: old on one side, new on
+// the other. So frames go in the panel's own row order (turned, a piece at a time, as the Cardputer sends
+// its own), from its first row to its last, started when the refresh can't meet them on the way, so each
+// refresh shows all of one frame:
+//   written faster than the refresh shows rows (a narrow change, the dock alone): started as the refresh
+//   nears the bottom; the write is ahead of it the whole way down the next refresh
+//   written slower (a whole frame: ~52 us a row against the refresh's ~38.7): started just after the
+//   refresh has passed the top; it stays ahead, and the next refresh only reaches the rows after they're done
+static bool turned;                   // the refresh could be timed at start: frames go turned
+static float refreshLineUs = 44.0f;   // how long the refresh spends on one of the panel's rows
+static int refreshLines = 330;        // the rows one refresh goes through, the porch's included
+static int refreshUs;
+static volatile uint32_t turnWaitUs, turnWriteUs;   // the last turned frame: waiting for its moment, and writing
+static volatile int turnStartLine;
+static volatile float turnRowUs;
 static void measureRefresh()
 {
-    for (int index = 0; index < 2; index++) {
-        int last = scanLineAt(index), top = last, wraps = 0;
-        uint32_t t0 = micros(), first = 0, at = 0;
-        while (wraps < 3 && micros() - t0 < 100000) {
-            int v = scanLineAt(index);
-            if (v < last - 100) {
-                at = micros();
-                if (!wraps) first = at;
-                wraps++;
-            }
-            top = std::max(top, v), last = v;
-        }
-        uint32_t period = wraps == 3 ? (at - first) / 2 : 0;
-        if (period >= 8000 && period <= 25000 && top >= CYD_W - 1 && top < CYD_W + 40) {
-            refresh.periodUs = period, refresh.lines = top + 1, refresh.index = index;
-            break;
-        }
+    int hi = 0, wraps = 0, last = s3_scanline();
+    int64_t t0 = esp_timer_get_time(), first = 0, lastWrap = 0;
+    while (wraps < 5 && esp_timer_get_time() - t0 < 200000) {
+        int v = s3_scanline();
+        if (v > hi) hi = v;
+        if (v < last - 100) { lastWrap = esp_timer_get_time(); if (!wraps) first = lastWrap; wraps++; }
+        last = v;
     }
-    char b[96];
-    int n = refresh.periodUs ? snprintf(b, sizeof b, "display: refresh every %u us, %d lines (reply index %d): frames go in step\n",
-                                        (unsigned)refresh.periodUs, refresh.lines, refresh.index)
-                             : snprintf(b, sizeof b, "display: the scan line can't be read: frames go unsynced\n");
-    USBSerial.write((const uint8_t *)b, n);
+    turned = wraps >= 3 && hi >= 300 && hi < 400;
+    if (turned) {
+        refreshLines = hi + 1;
+        refreshUs = (int)((lastWrap - first) / (wraps - 1));
+        refreshLineUs = (float)refreshUs / refreshLines;
+    }
 }
-// Waits for a moment to start writing all the panel's rows, a write that takes `us`. The sweep reaches row r
-// r * line after its start; started `o` into a refresh, the write reaches it at o + r * us / rows. The two never
-// meet if o and o + (us - sweep) both fall within one refresh: so o in [max(0, sweep - us), period - max(0, us - sweep)].
-static void frameStartWait(uint32_t us)
+static void sendTurned(const uint16_t *frame, int ya, int yb)
 {
-    if (!refresh.periodUs) return;
-    const float margin = 400, period = refresh.periodUs, line = period / refresh.lines, sweep = CYD_W * line;
-    float lo = std::max(0.0f, sweep - us) + margin, hi = period - std::max(0.0f, us - sweep) - margin;
-    if (lo >= hi) return;   // a write too slow to fit (a 40 MHz panel): it goes as it is
-    for (;;) {
-        float at = scanLineAt(refresh.index) * line;   // how far into its refresh the panel is
-        float wait = at < lo ? lo - at : at <= hi ? 0 : period - at + lo;
-        if (wait <= 0) return;
-        if (wait < 2500) { delayMicroseconds((uint32_t)wait); return; }
-        vTaskDelay(pdMS_TO_TICKS((uint32_t)(wait - 1500) / 1000));   // most of a long wait asleep, then look again
+    const int PH = CYD_W;                  // the panel's rows (portrait height)
+    bool flip = s3_rot180;                 // landscape rotation 1 (else 3)
+    int w = yb - ya, pxa = flip ? CYD_H - yb : ya;   // the landscape rows that changed: the panel's columns
+    // a row's writing time (the turning and the pieces' gaps measured at ~4.5 us a row), against the refresh's
+    float rowUs = w * 16.0f / (displayHz / 1e6f) + 4.5f, L = refreshLineUs;
+    int N = refreshLines, lo, hi;   // start while the scan line is in [lo, hi)
+    if (rowUs < L) {   // faster: late in the refresh, so the write never passes it before it starts again
+        lo = (int)(N * (1 - rowUs / L)) + 8;
+        if (lo > N - 4) lo = N - 4;
+        hi = N;
+    } else {           // slower: early in the refresh, so the next one never catches the write up
+        lo = 2;
+        hi = (int)(N - (PH - 1) * (rowUs / L - 1)) - 20;
+        if (hi < 12) hi = 12;   // (slower still, at 40 MHz: the bottom rows may tear; as before, no worse)
     }
+    int64_t t0 = esp_timer_get_time();
+    int s0 = s3_scanline();
+    while ((s0 < lo || s0 >= hi) && esp_timer_get_time() - t0 < refreshUs + 2000) s0 = s3_scanline();
+    int64_t t1 = esp_timer_get_time();
+    turnWaitUs = (uint32_t)(t1 - t0), turnStartLine = s0, turnRowUs = rowUs;
+    // The panel turned to its own rotation by its commands alone (MADCTL 0x08: portrait, BGR), not by
+    // tft.setRotation: LovyanGFX's rotation stays landscape the whole time, so a touch read on the other core
+    // meanwhile is mapped as always (it had to wait for the frame before: the finger read in jerks).
+    lgfx::IBus *bus = ((lgfx::Panel_Device *)tft.getPanel())->getBus();
+    tft.startWrite();
+    tft.writeCommand(0x36);
+    tft.writeData(0x08);
+    int k = 0;
+    for (int py = 0; py < PH; k ^= 1) {   // the panel's rows, first to last, 16 a piece
+        int rows = PH - py < 16 ? PH - py : 16;
+        uint16_t *b = bounce[k];   // (the other piece is still on its way)
+        for (int r = 0; r < rows; r++) {
+            uint16_t *dst = b + r * w;
+            int y = py + r;
+            if (!flip) {   // the panel's (px, y) is the picture's (W - 1 - y, px)
+                const uint16_t *src = frame + (CYD_W - 1 - y) + pxa * CYD_W;
+                for (int c = 0; c < w; c++, src += CYD_W) dst[c] = *src;
+            } else {       // the panel's (px, y) is the picture's (y, H - 1 - px)
+                const uint16_t *src = frame + y + (CYD_H - 1 - pxa) * CYD_W;
+                for (int c = 0; c < w; c++, src -= CYD_W) dst[c] = *src;
+            }
+        }
+        tft.waitDMA();   // the other piece is out
+        tft.writeCommand(0x2A);   // columns
+        tft.writeData16(pxa);
+        tft.writeData16(pxa + w - 1);
+        tft.writeCommand(0x2B);   // rows
+        tft.writeData16(py);
+        tft.writeData16(py + rows - 1);
+        tft.writeCommand(0x2C);   // the pixels (already in the panel's byte order)
+        bus->writeBytes((const uint8_t *)b, (uint32_t)w * rows * 2, true, true);
+        py += rows;
+    }
+    tft.waitDMA();
+    tft.endWrite();
+    s3_rotate();   // the same rotation: the landscape MADCTL again (ML clear as during the frame), the window forgotten
+    turnWriteUs = (uint32_t)(esp_timer_get_time() - t1);
 }
+
 static void pusherTask(void *)
 {
-    float usPerByte = 8e6f / displayHz * 1.05f;   // how fast the panel takes pixels (kept up to date)
     PushJob j;
     for (;;) {
         xQueueReceive(pushQ, &j, portMAX_DELAY);
-        // the landscape rows that changed (first to last changed strip): in the panel's own rotation, where
-        // landscape (x, y) is (239 - y, x), they are the columns 240 - y1 .. 239 - y0 of each of its rows
-        int first = __builtin_ctz(j.mask), last = 31 - __builtin_clz(j.mask);
-        int y0 = first * j.band, y1 = std::min(CYD_H, (last + 1) * j.band), w = y1 - y0;
-        uint32_t bytes = (uint32_t)CYD_W * w * 2, tw = micros();
-        frameStartWait((uint32_t)(bytes * usPerByte));
-        uint32_t t0 = micros();
-        tft.startWrite();
-        tft.writeCommand(0x36);   // MADCTL: the portrait rotation next to ours (the same refresh order)
-        tft.writeData(tft.madctl(CYD_ROTATION - 1));
-        tft.writeCommand(0x2A);   // its columns
-        tft.writeData32((uint32_t)(CYD_H - y1) << 16 | (CYD_H - 1 - y0));
-        tft.writeCommand(0x2B);   // all its rows
-        tft.writeData32(CYD_W - 1);
-        tft.writeCommand(0x2C);
-        const int per = BOUNCE_PX / w;   // its rows in one piece
-        for (int py = 0, k = 0; py < CYD_W; py += per, k ^= 1) {
-            int n = std::min(per, CYD_W - py);
-            uint16_t *b = bounce[k];   // (the other is on its way by DMA)
-            for (int i = 0; i < w; i++) {   // landscape row y1 - 1 - i: pixel i of each of the panel's rows
-                const uint16_t *src = j.frame + (y1 - 1 - i) * CYD_W + py;
-                for (int r = 0; r < n; r++) b[r * w + i] = src[r];
+        uint32_t t0 = micros(), rowsSent = 0;
+        if (turned) {   // the rows from the first changed strip to the last, in the panel's own order
+            int lo = 32, hi = -1;
+            for (int b = 0; b < 32 && b * j.band < CYD_H; b++)
+                if (j.mask & (1u << b)) { if (b < lo) lo = b; hi = b; }
+            if (hi >= 0) {
+                int ya = lo * j.band, yb = (hi + 1) * j.band > CYD_H ? CYD_H : (hi + 1) * j.band;
+                sendTurned(j.frame, ya, yb);
+                rowsSent = yb - ya;
             }
-            tft.waitDMA();   // the other's done, and the SPI unit out of DMA mode
-            tft.writePixelsDMA((const lgfx::swap565_t *)b, n * w);
+            pushUs = micros() - t0, pushRows = rowsSent;
+            xSemaphoreGive(pushFree);
+            continue;
+        }
+        tft.startWrite();
+        int k = 0;
+        for (int b = 0; b < 32 && b * j.band < CYD_H; b++) {
+            if (!(j.mask & (1u << b))) continue;
+            int y0 = b * j.band, y1 = y0 + j.band;
+            while (b + 1 < 32 && (j.mask & (1u << (b + 1))) && y1 < CYD_H) b++, y1 += j.band;   // runs of strips in one go
+            if (y1 > CYD_H) y1 = CYD_H;
+            rowsSent += y1 - y0;
+            for (int y = y0; y < y1; y += BOUNCE_ROWS, k ^= 1) {
+                int rows = y1 - y < BOUNCE_ROWS ? y1 - y : BOUNCE_ROWS;
+                memcpy(bounce[k], j.frame + y * CYD_W, (size_t)rows * CYD_W * 2);   // (the DMA of the other is running)
+                tft.waitDMA();   // the other's done, and the SPI unit out of DMA mode
+                tft.pushImageDMA(0, y, CYD_W, rows, (const lgfx::swap565_t *)bounce[k]);
+            }
         }
         tft.waitDMA();
-        tft.setRotation(CYD_ROTATION);   // back to landscape (and LovyanGFX forgets the window it thought was set)
         tft.endWrite();
-        uint32_t sent = micros() - t0;
-        usPerByte = usPerByte * 0.8f + sent / (float)bytes * 0.2f;
-        pushUs = sent, pushRows = w, pushWaitUs = t0 - tw;
+        pushUs = micros() - t0, pushRows = rowsSent;
         xSemaphoreGive(pushFree);
     }
 }
@@ -163,12 +204,12 @@ static bool framesBegin()
 {
     uint16_t *fa = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
     uint16_t *fb = (uint16_t *)heap_caps_malloc(CYD_W * CYD_H * 2, MALLOC_CAP_SPIRAM);
-    for (auto &b : bounce) b = (uint16_t *)heap_caps_malloc(BOUNCE_PX * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    for (auto &b : bounce) b = (uint16_t *)heap_caps_malloc(CYD_W * BOUNCE_ROWS * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!fa || !fb || !bounce[0] || !bounce[1]) { free(fa), free(fb), free(bounce[0]), free(bounce[1]); return false; }
-    measureRefresh();
     pushQ = xQueueCreate(1, sizeof(PushJob));
     pushFree = xSemaphoreCreateBinary();
     xSemaphoreGive(pushFree);
+    measureRefresh();   // the refresh's timing (turned frames need it; without it, frames go as before)
     xTaskCreatePinnedToCore(pusherTask, "push", 4096, nullptr, 5, nullptr, 0);
     return screen.begin_frames(&tft, fa, fb, frameSink);
 }
@@ -595,6 +636,66 @@ static void s3_usb_poll()
             free(copy);
         }
         if (c == 'V') s3_tune();
+        if (c == 'L') {   // the panel's refresh: its scan line's range, and how long one takes
+            frameIdle();
+            int lo = 9999, hi = -1, wraps = 0, last = s3_scanline(), n = 0;
+            int64_t t0 = esp_timer_get_time(), first = 0, lastWrap = 0;
+            while (esp_timer_get_time() - t0 < 300000) {
+                int v = s3_scanline();
+                n++;
+                if (v < lo) lo = v;
+                if (v > hi) hi = v;
+                if (v < last - 100) { lastWrap = esp_timer_get_time(); if (!wraps) first = lastWrap; wraps++; }
+                last = v;
+            }
+            USBSerial.printf("scanline %d..%d, %d reads, refresh every %d us (%d wraps), display %u MHz; frames %s (timed at start: %d us, %d rows, %.1f us a row), last send %u rows in %u us\n",
+                             lo, hi, n, wraps > 1 ? (int)((lastWrap - first) / (wraps - 1)) : -1, wraps, (unsigned)(displayHz / 1000000),
+                             turned ? "turned" : "as before", refreshUs, refreshLines, refreshLineUs, (unsigned)pushRows, (unsigned)pushUs);
+            USBSerial.printf("last turned frame: waited %u us, started at line %d, wrote in %u us (%.1f us a row, %.1f planned)\n", (unsigned)turnWaitUs,
+                             turnStartLine, (unsigned)turnWriteUs, turnWriteUs / 320.0f, (float)turnRowUs);
+        }
+        if (c == 'C' && screen.shown()) {   // a check: does the panel hold the frame last sent? (read back over MISO)
+            frameIdle();
+            static uint16_t line[CYD_W];
+            const uint16_t *f = screen.shown();
+            int bad = 0, firstX = -1, firstY = -1;
+            for (int y = 0; y < CYD_H; y++) {
+                tft.readRect(0, y, CYD_W, 1, line);
+                for (int x = 0; x < CYD_W; x++) {
+                    uint16_t a = f[y * CYD_W + x], b = line[x];
+                    a = (uint16_t)(a >> 8 | a << 8), b = (uint16_t)(b >> 8 | b << 8);
+                    int dr = (a >> 11) - (b >> 11), dg = ((a >> 5) & 63) - ((b >> 5) & 63), db = (a & 31) - (b & 31);
+                    if (dr < -1 || dr > 1 || dg < -1 || dg > 1 || db < -1 || db > 1) { if (!bad++) firstX = x, firstY = y; }
+                }
+            }
+            USBSerial.printf("check: %d of %d pixels differ from the frame sent (first at %d,%d), frames %s\n", bad, CYD_W * CYD_H, firstX, firstY,
+                             turned ? "turned" : "as before");
+        }
+        if (c == 'X') {   // a test: frames turned (in step with the refresh) or as before
+            frameIdle();
+            turned = !turned;
+            screen.invalidate();
+            USBSerial.printf("frames %s\n", turned ? "turned" : "as before");
+        }
+        if (c == 'I') {   // what answers on the touch's I2C bus (SDA 16, SCL 15): the touch at 0x38, and any motion sensor
+            char b[640];
+            int k = snprintf(b, sizeof b, "I2C");
+            for (int a = 0x08; a < 0x78; a++) {
+                uint8_t v;
+                if (lgfx::i2c::transactionRead(0, a, &v, 1, 100000).has_value()) k += snprintf(b + k, sizeof b - k, " %02x", a);
+            }
+            // the usual motion sensors' ID registers, where something answers at their addresses
+            static const struct { uint8_t addr, reg; const char *name; } ID[] = {
+                {0x6a, 0x00, "QMI8658"}, {0x6b, 0x00, "QMI8658"}, {0x68, 0x75, "MPU6xxx"}, {0x69, 0x75, "MPU6xxx"},
+                {0x68, 0x00, "BMI"}, {0x69, 0x00, "BMI"}, {0x18, 0x0f, "LIS3DH/SC7A20"}, {0x19, 0x0f, "LIS3DH/SC7A20"},
+                {0x6a, 0x0f, "LSM6"}, {0x6b, 0x0f, "LSM6"}, {0x18, 0xfd, "ES8311 codec: 83"}, {0x18, 0xfe, "ES8311 codec: 11"}};
+            for (auto &d : ID) {
+                uint8_t v;
+                if (lgfx::i2c::readRegister(0, d.addr, d.reg, &v, 1, 100000).has_value())
+                    k += snprintf(b + k, sizeof b - k, "\n  %02x reg %02x = %02x (%s?)", d.addr, d.reg, v, d.name);
+            }
+            USBSerial.printf("%s\n", b);
+        }
         if (c == 'F') s3_stress = !s3_stress;   // a test: every frame resent in full (the worst case's timing)
         if (c == 'W') {   // wash: full-screen colours in turn for 90 s (an IPS panel lets go of a kept picture)
             static const uint16_t C[] = {0xFFFF, 0x0000, 0xF800, 0x07E0, 0x001F, 0xFFFF, 0x7BEF, 0x0000};
@@ -1156,8 +1257,8 @@ static void waiting()
     drawUs += micros() - t0, n++;
     if (millis() - since > 5000) {   // the frame timing on USB (no Cardputer needed)
         char b[128];
-        int k = snprintf(b, sizeof b, "frames (waiting%s): %u us a frame, last send %u rows in %u us after %u us for the refresh\n", s3_stress ? ", all resent" : "",
-                         (unsigned)(drawUs / (n ? n : 1)), (unsigned)pushRows, (unsigned)pushUs, (unsigned)pushWaitUs);
+        int k = snprintf(b, sizeof b, "frames (waiting%s): %u us a frame, last send %u rows in %u us\n", s3_stress ? ", all resent" : "",
+                         (unsigned)(drawUs / (n ? n : 1)), (unsigned)pushRows, (unsigned)pushUs);
         USBSerial.write((const uint8_t *)b, k);
         drawUs = n = 0, since = millis();
     }
@@ -1192,7 +1293,11 @@ void setup()
     gfx_push_hook() = s3_shot_hook;
 #endif
     tft.init();
+#ifdef CYD_S3
+    s3_rotate();   // (the refresh in the panel's row order from the start: see lgfx_cyd_s3.h)
+#else
     tft.setRotation(CYD_ROTATION);
+#endif
     tft.setBrightness(180);
     pickDisplaySpeed();
 #ifdef CYD_S3
@@ -1328,8 +1433,8 @@ void loop()
         static int logN;
         if (++logN % 5 == 0) {   // how the frames go (USB, for a PC that listens)
             char b[128];
-            int n = snprintf(b, sizeof b, "frames: %u fps, drawing %u%% of core 1, last send %u rows in %u us after %u us for the refresh\n", (unsigned)ci.fps,
-                             (unsigned)ci.cpu[1], (unsigned)pushRows, (unsigned)pushUs, (unsigned)pushWaitUs);
+            int n = snprintf(b, sizeof b, "frames: %u fps, drawing %u%% of core 1, last send %u rows in %u us\n", (unsigned)ci.fps, (unsigned)ci.cpu[1],
+                             (unsigned)pushRows, (unsigned)pushUs);
             USBSerial.write((const uint8_t *)b, n);
         }
 #endif

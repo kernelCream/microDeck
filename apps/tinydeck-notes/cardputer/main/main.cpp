@@ -1,5 +1,6 @@
 // TinyDeck Notes, the Cardputer: the notes (on the SD card), the list, the editor and the keys. The
-// CYD above shows the note in big type (shared/notes_view.h draws both screens).
+// CYD above shows the notes to touch (shared/notes_view.h draws both screens): it gets the list and the
+// note on show, and asks for what its taps mean (NL_DO: open, new, write here, pin, delete, line style).
 //
 // List     ; .  up / down        Enter  open        type anything  a new note starting with it
 //          Tab  pin / unpin      Del    delete      swipe on the CYD  next / previous note
@@ -120,6 +121,8 @@ static std::string s_text;          // the note on show: picked in the list, or 
 static std::string s_file;          // its file ("": a new note, not on the card yet)
 static uint32_t s_mtime;            // when it was last saved (local time, 0 unknown)
 static uint16_t s_rev = 1;          // changes with every change of s_text
+static uint16_t s_lrev = 1;         // changes with every scan of the list (the CYD shows it)
+static uint16_t s_lrev_sent;        // the list the CYD has been sent
 static bool s_dirty;
 static uint32_t s_dirty_at;
 static int s_cur, s_want_x = -1;    // the cursor (byte offset), and the column up / down aims for
@@ -183,6 +186,7 @@ static void save_now()
 static void rescan(const std::string &keep)
 {
     store::scan(s_rows);
+    s_lrev++;
     int n = (int)s_rows.size();
     if (!keep.empty())
         for (int i = 0; i < n; i++)
@@ -308,6 +312,16 @@ static void new_line()
     insert("\n");
 }
 
+// the cursor's line: its marks (skip bytes from ps) become mark
+static void restyle(int ps, int skip, const char *mark)
+{
+    int nl = (int)strlen(mark);
+    s_text.replace(ps, skip, mark);
+    s_cur = s_cur >= ps + skip ? s_cur + nl - skip : ps + nl;
+    s_want_x = -1;
+    changed();
+}
+
 // Tab: the line's style, round and round: text, to do, bullet, heading
 static void cycle_style()
 {
@@ -316,11 +330,19 @@ static void cycle_style()
     uint8_t k = ntext::classify(s_text.data() + ps, pe - ps, &skip);
     const char *next = k == ntext::K_TODO || k == ntext::K_DONE ? "- " : k == ntext::K_BULLET ? "# " : k == ntext::K_HEAD ? "" : "[ ] ";
     if (k == ntext::K_BLANK || k == ntext::K_TEXT) skip = 0;
-    int nl = (int)strlen(next);
-    s_text.replace(ps, skip, next);
-    s_cur = s_cur >= ps + skip ? s_cur + nl - skip : ps + nl;
-    s_want_x = -1;
-    changed();
+    restyle(ps, skip, next);
+}
+
+// a style button on the CYD: the line becomes that (to do, bullet, heading), or plain text if it already is
+static void set_style(uint8_t want)
+{
+    int ps, pe, skip;
+    para(s_cur, &ps, &pe);
+    uint8_t k = ntext::classify(s_text.data() + ps, pe - ps, &skip);
+    if (k == ntext::K_BLANK || k == ntext::K_TEXT) skip = 0;
+    bool same = k == want || (want == ntext::K_TODO && k == ntext::K_DONE);
+    const char *mark = same ? "" : want == ntext::K_TODO ? "[ ] " : want == ntext::K_BULLET ? "- " : want == ntext::K_HEAD ? "# " : "";
+    restyle(ps, skip, mark);
 }
 
 // ticks or unticks the box of the line starting at ps; make: turn a plain line into a to-do
@@ -402,6 +424,28 @@ static void edit_key(const Event &e)
     if (e.ch && !e.ctrl) insert(std::string(1, e.ch));
 }
 
+// the list's pick: pinned or not (Tab, or the pin on the CYD)
+static void toggle_pin()
+{
+    if (s_sel < 1 || s_sel > (int)s_rows.size()) return;
+    std::string f = s_rows[s_sel - 1].file;
+    store::set_pinned(f.c_str(), !s_rows[s_sel - 1].pinned);
+    rescan(f);
+    show_selected();
+}
+
+// the question answered (Enter / ` or the CYD's Delete / Keep)
+static void confirm_delete(bool yes)
+{
+    if (!yes) { s_mode = LIST; return; }
+    if (s_sel > 0 && s_sel <= (int)s_rows.size()) store::remove(s_rows[s_sel - 1].file);
+    int keep = s_sel;
+    rescan("");
+    s_sel = keep > (int)s_rows.size() ? (int)s_rows.size() : keep;
+    s_mode = LIST;
+    show_selected();
+}
+
 static void list_key(const Event &e)
 {
     int n = (int)s_rows.size();
@@ -414,13 +458,7 @@ static void list_key(const Event &e)
         case N_LEFT: case N_BACK: return;
         default: break;
     }
-    if (e.key == K_TAB && s_sel > 0) {
-        std::string f = s_rows[s_sel - 1].file;
-        store::set_pinned(f.c_str(), !s_rows[s_sel - 1].pinned);
-        rescan(f);
-        show_selected();
-        return;
-    }
+    if (e.key == K_TAB && s_sel > 0) { toggle_pin(); return; }
     if (e.key == K_BS && s_sel > 0) { s_mode = CONFIRM; return; }
     if (e.ch && !e.ctrl && !e.fn) {   // anything typed: a new note, starting with it
         char c[2] = {e.ch, 0};
@@ -430,14 +468,49 @@ static void list_key(const Event &e)
 
 static void confirm_key(const Event &e)
 {
-    if (e.key == K_ENTER || e.ch == 'y' || e.ch == 'Y') {
-        if (s_sel > 0 && s_sel <= (int)s_rows.size()) store::remove(s_rows[s_sel - 1].file);
-        int keep = s_sel;
-        rescan("");
-        s_sel = keep > (int)s_rows.size() ? (int)s_rows.size() : keep;
-        s_mode = LIST;
-        show_selected();
-    } else if (e.key == K_GRAVE || e.key == K_BS || e.key == K_G0 || e.ch == 'n' || e.ch == 'N') s_mode = LIST;
+    if (e.key == K_ENTER || e.ch == 'y' || e.ch == 'Y') confirm_delete(true);
+    else if (e.key == K_GRAVE || e.key == K_BS || e.key == K_G0 || e.ch == 'n' || e.ch == 'N') confirm_delete(false);
+}
+
+// a tap on the CYD asks (NL_DO)
+static int u16(const uint8_t *p) { return p[0] | p[1] << 8; }
+static void touch_do(const In &m)
+{
+    if (m.len < 1) return;
+    const uint8_t *a = m.d + 1;
+    int n = (int)s_rows.size(), na = m.len - 1;
+    switch (m.d[0]) {
+        case DO_OPEN:   // a note in the CYD's list: picked here too, on show at once
+            if (s_mode == LIST && na >= 2 && u16(a) >= 1 && u16(a) <= n) { s_sel = u16(a); s_sel_at = 0; }
+            break;
+        case DO_NEW:
+            if (s_mode == EDIT) close_edit();
+            if (s_mode == LIST) start_edit(true, nullptr);
+            break;
+        case DO_EDIT: {   // write in the note on show, the cursor where the finger was
+            if (s_mode != LIST || na < 6) break;
+            int idx = u16(a), rev = u16(a + 2), off = u16(a + 4);
+            if (idx != s_sel) break;
+            if (idx == 0) { start_edit(true, nullptr); break; }
+            if (s_shown != s_sel) break;
+            bool same = rev == s_rev;   // the text the CYD measured the tap in
+            start_edit(false, nullptr);
+            if (same && off < (int)s_text.size()) { s_cur = off; keep_cursor_visible(); }
+            break;
+        }
+        case DO_CURSOR:
+            if (s_mode == EDIT && na >= 4 && u16(a) == s_rev && u16(a + 2) <= (int)s_text.size()) {
+                s_cur = u16(a + 2);
+                s_want_x = -1;
+                keep_cursor_visible();
+            }
+            break;
+        case DO_DONE: if (s_mode == EDIT) close_edit(); break;
+        case DO_PIN: if (s_mode == LIST) toggle_pin(); break;
+        case DO_DELETE: if (s_mode == LIST && s_sel > 0) s_mode = CONFIRM; break;
+        case DO_CONFIRM: if (s_mode == CONFIRM && na >= 1) confirm_delete(a[0] != 0); break;
+        case DO_STYLE: if (s_mode == EDIT && na >= 1) set_style(a[0]); break;
+    }
 }
 
 // from the CYD: a box ticked, a swipe, a touch
@@ -463,7 +536,7 @@ static void cyd_message(const In &m)
         if (s_sel < 1) s_sel = 1;
         if (s_sel > n) s_sel = n;
         s_sel_at = 0;   // show it at once
-    }
+    } else if (m.type == NL_DO) touch_do(m);
 }
 
 // ---------------------------------------------------------------- to the CYD
@@ -480,6 +553,37 @@ static void send_text()
         memcpy(b + 4, s_text.data() + off, k);
         send(NL_TEXT_DATA, b, k + 4);
     }
+}
+
+// the list, a row a frame (the CYD shows it to tap); a title or snippet cut where a character starts
+static void send_list()
+{
+    uint16_t lr = s_lrev, n = (uint16_t)s_rows.size();
+    uint8_t h[4] = {(uint8_t)lr, (uint8_t)(lr >> 8), (uint8_t)n, (uint8_t)(n >> 8)};
+    send(NL_LIST_BEGIN, h, 4);
+    uint8_t b[16 + 2 * 56];
+    auto put = [&](int &k, const char *s) {
+        int len = (int)strlen(s);
+        if (len > 55) {
+            len = 55;
+            while (len > 0 && ((uint8_t)s[len] & 0xC0) == 0x80) len--;
+        }
+        b[k++] = (uint8_t)len;
+        memcpy(b + k, s, len);
+        k += len;
+    };
+    for (int i = 0; i < n; i++) {
+        const store::Row &r = s_rows[i];
+        int k = 0;
+        b[k++] = (uint8_t)lr, b[k++] = (uint8_t)(lr >> 8), b[k++] = (uint8_t)i, b[k++] = (uint8_t)(i >> 8);
+        memcpy(b + k, &r.mtime, 4);
+        k += 4;
+        b[k++] = r.pinned;
+        put(k, r.title);
+        put(k, r.snip);
+        send(NL_LIST_ROW, b, k);
+    }
+    s_lrev_sent = lr;
 }
 
 static NState make_state()
@@ -499,6 +603,7 @@ static NState make_state()
     st.mtime = s_mtime;
     st.battery = (int8_t)s_battery;
     st.bright = CYD_BRIGHT;
+    st.lrev = s_lrev_sent;
     return st;
 }
 
@@ -560,6 +665,7 @@ static void main_task(void *)
         bool req = s_req;
         if (req) s_req = false;
         if (req || (s_rev != rev_sent && now - last_text >= 50)) { send_text(); rev_sent = s_rev; last_text = now; }
+        if (req || s_lrev != s_lrev_sent) send_list();
         NState st = make_state();
         if (req || (rev_sent == st.rev && memcmp(&st, &sent, sizeof st)) || now - last_state > 1000) {
             if (rev_sent != st.rev && !req) st.rev = rev_sent;   // still on its way: don't claim it

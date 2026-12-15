@@ -1,7 +1,8 @@
 // TinyDeck Notes on the PC: draws a scene on both screens (Cardputer 2x on the left, CYD 1.5x on the
 // right) to out/<scene>.ppm, and checks the CYD drawn in 24-row bands, as the chip does, against the
 // whole frame (anything different would show as seams).
-//   ./build.sh && ./build/preview <list|list2|edit|editlist|empty|confirm|nosd|long>
+//   ./build.sh && ./build/preview <list|list2|note|edit|editlist|empty|confirm|nosd|long|press>
+//   list, list2, empty, press: the CYD's list page; note, confirm, long: a note open on it
 #include "notes_view.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,12 +73,17 @@ int main(int argc, char **argv)
     st.index = 1;
     bool have = true;
     float hints = 0;
-    if (s == "list" || s == "list2") {
-        int sel = s == "list" ? 1 : 3;
-        cp::draw_list(gc, R.data(), (int)R.size(), sel, s == "list" ? 0 : 1, NOW, 64, false);
+    uint8_t page = cyd::P_NOTE;
+    int pressed = cyd::C_NONE, pressed_row = -1;
+    if (s == "list" || s == "list2" || s == "note" || s == "press") {
+        int sel = s == "list2" ? 3 : 1;
+        cp::draw_list(gc, R.data(), (int)R.size(), sel, s == "list2" ? 1 : 0, NOW, 64, false);
         if (sel == 3) text = R[2].title, st.flags = NS_SAVED, st.mtime = R[2].mtime;
-        hints = 1;
+        hints = s == "note" ? 1 : 0;
         st.mode = NM_LIST;
+        st.index = (uint16_t)sel;
+        if (s != "note") page = cyd::P_LIST;
+        if (s == "press") pressed_row = 3, pressed = cyd::C_NONE;
     } else if (s == "edit" || s == "editlist") {
         text = s == "edit" ? IDEAS : GROCERIES;
         int n = (int)strlen(text);
@@ -91,10 +97,15 @@ int main(int argc, char **argv)
         st.mode = NM_EDIT;
         st.cursor = (uint16_t)cur;
         st.flags = NS_SAVED;
+        page = cyd::P_EDIT;
     } else if (s == "empty") {
         cp::draw_list(gc, nullptr, 0, 0, 0, NOW, 64, false);
         have = false;
         st.mode = NM_LIST;
+        st.count = 0;
+        st.index = 0;
+        page = cyd::P_LIST;
+        R.clear();
     } else if (s == "confirm") {
         cp::draw_list(gc, R.data(), (int)R.size(), 2, 0, NOW, 64, false);
         cp::draw_confirm(gc, "Desk lamp ideas");
@@ -122,17 +133,36 @@ int main(int argc, char **argv)
     v.text = text; v.n = n; v.lines = lines; v.nl = nl; v.content_h = h; v.title_end = te;
     v.st = st; v.cursor_on = true; v.hints = hints; v.have = have;
     v.scroll = s == "long" ? (float)cyd::max_scroll(v) : 0;
+    // the list the Cardputer sends
+    static cyd::ListRow lrows[cyd::MAX_ROWS];
+    for (size_t i = 0; i < R.size(); i++) {
+        snprintf(lrows[i].title, sizeof lrows[i].title, "%s", R[i].title);
+        snprintf(lrows[i].snip, sizeof lrows[i].snip, "%s", R[i].snip);
+        lrows[i].mtime = R[i].mtime;
+        lrows[i].pinned = R[i].pinned;
+    }
+    v.page = page; v.rows = lrows; v.nrows = (int)R.size();
+    v.pressed = pressed; v.pressed_row = pressed_row;
+    v.lscroll = s == "list2" ? (float)cyd::list_max_scroll(v) : 0;
     Gfx gy{&cydS, 0};
     cyd::draw(gy, v);
     // the same in bands
-    int diff = 0;
+    int diff = 0, dx0 = 320, dy0 = 240, dx1 = -1, dy1 = -1;
     for (int by = 0; by < 240; by += 24) {
         band.fillScreen(0);
         Gfx gb{&band, by};
         cyd::draw(gb, v);
         for (int y = 0; y < 24; y++)
-            for (int x = 0; x < 320; x++) diff += band.readPixel(x, y) != cydS.readPixel(x, by + y);
+            for (int x = 0; x < 320; x++)
+                if (band.readPixel(x, y) != cydS.readPixel(x, by + y)) {
+                    diff++;
+                    if (x < dx0) dx0 = x;
+                    if (x > dx1) dx1 = x;
+                    if (by + y < dy0) dy0 = by + y;
+                    if (by + y > dy1) dy1 = by + y;
+                }
     }
+    if (diff) printf("  seam pixels within x %d..%d, y %d..%d\n", dx0, dx1, dy0, dy1);
     char path[96];
     snprintf(path, sizeof path, "out/%s.ppm", scene);
     save(path, cpS, cydS);

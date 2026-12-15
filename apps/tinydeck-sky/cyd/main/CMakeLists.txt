@@ -1,5 +1,20 @@
-idf_component_register(SRCS "main.cpp" "ili9341.cpp" "../../shared/sky_render.cpp"
-                       INCLUDE_DIRS "." "../../shared"
-                       REQUIRES esp_driver_spi esp_driver_uart esp_driver_gpio esp_driver_ledc nvs_flash app_update esp_partition esp_timer)
+# the panel: ili9341.cpp on the classic CYD; on the CYD-S3, the shared driver in Home's boards/ (same lcd:: names)
+if(IDF_TARGET STREQUAL "esp32s3")
+    set(LCD "../../../../home/tinydeck-home/boards/cyd_s3_idf.cpp")
+    set(BOARD_INC "../../../../home/tinydeck-home/boards")
+    set(BOARD_REQ esp_driver_i2c)
+else()
+    set(LCD "ili9341.cpp")
+    set(BOARD_INC "")
+    set(BOARD_REQ "")
+endif()
+idf_component_register(SRCS "main.cpp" "${LCD}" "../../shared/sky_render.cpp"
+                       INCLUDE_DIRS "." "../../shared" ${BOARD_INC}
+                       REQUIRES esp_driver_spi esp_driver_uart esp_driver_gpio esp_driver_ledc nvs_flash app_update esp_partition esp_timer ${BOARD_REQ})
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -ffast-math -DSKY_LEAN -Wno-missing-field-initializers -Wno-unused-function)
-set_source_files_properties(main.cpp ili9341.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+if(IDF_TARGET STREQUAL "esp32s3")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CYD_S3=1)
+    set_source_files_properties(main.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+else()
+    set_source_files_properties(main.cpp ili9341.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+endif()

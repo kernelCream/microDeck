@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 #define UM_BAUD 2000000
+#define UM_BAUD_S3 5000000   // a CYD-S3 (TinyDeck Home says so: NVS "tdk"/"cydkind" = 2)
 #define UM_PROTO 1
 
 enum { W_LIGHT = 0, W_SHADOW = 1 };
@@ -127,6 +128,7 @@ enum {
     UM_TOUCH = 0x41,     // CYD -> Cardputer: u8 down, u8 x, u8 y (logical 160x120 pixels)
     UM_FPS = 0x43,       // CYD -> Cardputer: u8 frames a second, u8 ms per frame
     UM_READY = 0x44,     // CYD -> Cardputer: u8 level loaded
+    UM_TAP = 0x45,       // CYD -> Cardputer: u8 x, u8 y: a second finger tapped there (the CYD-S3: two fingers)
 };
 
 #define UM_MAXPAY 1100

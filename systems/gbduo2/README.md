@@ -78,6 +78,25 @@ recently played cartridge makes room when the cache is full.
 Pokémon Crystal has 32 KB), because the CYD has no PSRAM. A game past either limit (for example µCity, with 128 KB of RAM)
 plays on the Cardputer's screen and says why.
 
+## On the CYD-S3
+
+The same firmware built for the CYD-S3 (`cyd/build.sh s3` -> `cyd/build_s3/`, packed as `cyd-s3.bin`;
+Home sends it when the top screen is a CYD-S3). What differs:
+
+- **The panel**: the maker's values for its IPS glass and the VCOM Home tuned (NVS `cyds3`), colours
+  inverted, and turned 180 when Home holds the board that way. The library screens the Cardputer draws
+  through the panel link keep these: its LovyanGFX's reset, power, VCOM and gamma commands are dropped,
+  inversion is taken the IPS way round, and MADCTL as this panel and Home's turn want it.
+- **No tearing**: the panel refreshes its own rows, which run across the landscape picture. Each
+  finished frame is copied aside (the emulator goes straight on), scaled a column at a time straight
+  into the panel's rows, and sent as one DMA stream started where the refresh can't meet it (the
+  refresh's scan line is read, 45h). A game scrolling sideways no longer shows a seam.
+- **Touch** is the FT6336G (capacitive): a tap opens the menu, as before.
+- **The link** is the UART connector (IO43 / IO44), either way round as Home found it.
+- **Cartridges** go in Home's 4 MB `gbcart` partition, and cartridge RAM past what fits inside goes in
+  PSRAM: no 64 KB limit (µCity plays on the top screen).
+- **A log** on the board's own USB (the link is UART0): the refresh's timing, the cartridge store.
+
 ## Speed
 
 Measured in Espressif's QEMU, counting ESP32 instructions for one emulated frame (one 60 fps frame

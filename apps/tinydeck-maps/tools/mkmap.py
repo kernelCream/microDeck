@@ -4,6 +4,7 @@
     tools/mkmap.py atlanta                         a city from the list (tools/mkmap.py --list)
     tools/mkmap.py --name Asheville --center 35.595,-82.551 --radius 12
     tools/mkmap.py atlanta --radius 25 --buildings
+    tools/mkmap.py georgia                         a whole state (tools/mkmap.py --list has them too)
 
 The OSM data comes from Geofabrik (the state, province or country extracts that cover the city are
 downloaded once into microDeck/data/osm). The pack goes to release/sdcard/maps/<Name>/ (map.tdm,
@@ -12,7 +13,7 @@ shared/mapfmt.h. Map data (c) OpenStreetMap contributors, ODbL.
 
 Needs pyosmium, shapely and numpy (pip install -r requirements.txt at the top of microDeck).
 """
-import argparse, bisect, datetime, json, math, os, pickle, re, struct, sys, time, unicodedata, urllib.request
+import argparse, bisect, datetime, json, math, multiprocessing, os, pickle, re, struct, sys, time, unicodedata, urllib.request
 import numpy as np
 import osmium
 import shapely
@@ -95,28 +96,41 @@ CITIES = {
 
 # ---------------------------------------------------------------- classes (shared/mapfmt.h)
 A_INDUSTRIAL, A_COMMERCIAL, A_CAMPUS, A_HOSPITAL, A_AIRPORT, A_CEMETERY, A_GRASS, A_PARK, A_FOREST, A_PITCH, A_WATER, A_APRON, A_BUILDING = range(1, 14)
-L_STREAM, L_RIVER, L_RUNWAY, L_PATH, L_SERVICE, L_MINOR, L_RAIL, L_SUBWAY, L_TERTIARY, L_SECONDARY, L_PRIMARY, L_LINK, L_TRUNK, L_MOTORWAY = range(32, 46)
-P_CITY, P_TOWN, P_SUBURB, P_NEIGHBOURHOOD, P_AIRPORT, P_STATION, P_PARK, P_WATER, P_CAMPUS, P_POI = range(64, 74)
-K_STREET, K_PLACE, K_PARK, K_WATER, K_POI, K_STATION, K_AIRPORT, K_CAMPUS = range(8)
+L_STREAM, L_RIVER, L_RUNWAY, L_PATH, L_SERVICE, L_MINOR, L_RAIL, L_SUBWAY, L_TERTIARY, L_SECONDARY, L_PRIMARY, L_LINK, L_TRUNK, L_MOTORWAY, L_TRAIL = range(32, 47)
+P_CITY, P_TOWN, P_SUBURB, P_NEIGHBOURHOOD, P_AIRPORT, P_STATION, P_PARK, P_WATER, P_CAMPUS, P_POI, P_TRAIL, P_CAMP = range(64, 76)
+K_STREET, K_PLACE, K_PARK, K_WATER, K_POI, K_STATION, K_AIRPORT, K_CAMPUS, K_TRAIL, K_CAMP = range(10)
 FL_BRIDGE, FL_TUNNEL, FL_NAMED = 1, 2, 4
 
 # The levels: (tile zoom, the display zoom it is drawn from). Each is drawn until the next takes over,
 # so its tiles are 256 px or more across on screen (never more than 3 x 2 of them cover the CYD), and
 # the detailed levels start at their own zoom so a view never pulls in much more than it shows.
 LEVELS = [(9, 0), (11, 11), (13, 13), (14, 14), (15, 15), (16, 16)]
+# a whole state zooms out further (the CYD then fits it to the screen): two coarser levels go first
+REGION_LEVELS = [(7, 0), (8, 8), (9, 9)] + LEVELS[1:]
+# whole regions (a Geofabrik extract): name on the deck, Geofabrik id, where it opens (lat, lon, zoom)
+REGIONS = {
+    'georgia': ('Georgia', 'us/georgia', 33.7490, -84.3880, 9),
+}
 # the display zoom each kind of line, area and name appears from (shared/mapstyle.h draws them so)
 LINE_ZOOM = {L_MOTORWAY: 0, L_TRUNK: 0, L_PRIMARY: 0, L_RIVER: 0, L_SECONDARY: 11, L_RAIL: 11, L_SUBWAY: 11,
-             L_RUNWAY: 11, L_TERTIARY: 13, L_LINK: 13, L_MINOR: 14, L_STREAM: 14, L_SERVICE: 16, L_PATH: 16}
+             L_RUNWAY: 11, L_TERTIARY: 13, L_LINK: 13, L_MINOR: 14, L_STREAM: 14, L_SERVICE: 16, L_PATH: 16, L_TRAIL: 12}
 AREA_ZOOM = {A_WATER: 0, A_PARK: 0, A_AIRPORT: 0, A_FOREST: 11, A_APRON: 11, A_CEMETERY: 11, A_CAMPUS: 11,
              A_HOSPITAL: 11, A_INDUSTRIAL: 11, A_GRASS: 15, A_PITCH: 15, A_COMMERCIAL: 15, A_BUILDING: 16}
 LABEL_ZOOM = {L_MOTORWAY: 11, L_TRUNK: 11, L_PRIMARY: 13.5, L_SECONDARY: 14.2, L_TERTIARY: 15, L_MINOR: 15.6, L_RIVER: 13,
-              L_SERVICE: 17, L_PATH: 17}
+              L_SERVICE: 17, L_PATH: 17, L_TRAIL: 15}
 PLACE_ZOOM = {P_CITY: 0, P_TOWN: 0, P_SUBURB: 12, P_NEIGHBOURHOOD: 13.5}
 
 
 def poi_zoom(r):
     """the zoom a point of interest of rank r shows from (shared/maprender.h point_shows)"""
     return 15.2 if r <= 8 else 16.2 if r <= 11 else 17.2
+
+
+def marker_zoom(c, r):
+    """the zoom a trail's or a camp's marker shows from (shared/maprender.h point_shows)"""
+    if c == P_CAMP:
+        return 12
+    return 12 if r <= 4 else 13 if r <= 6 else 14
 
 
 MAX_TILE = 24000
@@ -280,6 +294,26 @@ def regions_for(box):
             out.append((part.area, rid, rname, url, chain))
             covered = part if covered is None else covered.union(part)
     return out
+
+
+def region_by_id(rid):
+    """A Geofabrik extract by its id (us/georgia): its outline and the regions_for() entry."""
+    os.makedirs(DATA, exist_ok=True)
+    ip = os.path.join(DATA, 'geofabrik-index-v1.json')
+    if not os.path.exists(ip):
+        fetch(INDEX_URL, ip)
+    feats = json.load(open(ip))['features']
+    byid = {f['properties']['id']: f['properties'] for f in feats}
+    for f in feats:
+        p = f['properties']
+        if p['id'] == rid and 'pbf' in p.get('urls', {}):
+            g = shapely.geometry.shape(f['geometry'])
+            chain, q = [], p   # its parents too: 'us' among them means miles
+            while q:
+                chain.append(q['id'])
+                q = byid.get(q.get('parent'))
+            return g, (g.area, rid, p['name'], p['urls']['pbf'], chain)
+    sys.exit('no Geofabrik extract called %r (ids look like us/georgia)' % rid)
 
 
 # ---------------------------------------------------------------- reading OSM
@@ -540,6 +574,412 @@ def polygons(g):
     return out
 
 
+# ---------------------------------------------------------------- trails and camps
+# Hiking routes (OSM route relations), named paths that are trails (a park's loop, a greenway) and
+# campgrounds. They go into the tiles (a dashed line; a marker that carries the trail's number) and
+# into trails.dat: what the Cardputer lists, describes and follows a hike along (shared/maptrails.h).
+TRAIL_ROUTES = ('hiking', 'foot', 'walking', 'running')
+TRAIL_WORD = re.compile(r'\b(trails?|paths?|loop|greenway|walk|trace|spur|connector|beltline|boardwalk|towpath|footpath|'
+                        r'nature|hike|hiking|overlook|rail[- ]trail|multi[- ]use|summit|ridge|falls)\b', re.I)
+ROAD_WORD = re.compile(r'\b(street|st|avenue|ave|road|rd|drive|dr|boulevard|blvd|lane|ln|parkway|pkwy|highway|hwy|'
+                       r'court|ct|place|pl|circle|cir|sidewalk)\.?$', re.I)
+SAC = {'hiking': 0, 'mountain_hiking': 1, 'demanding_mountain_hiking': 2, 'alpine_hiking': 3,
+       'demanding_alpine_hiking': 3, 'difficult_alpine_hiking': 3}
+PAVED = {'paved', 'asphalt', 'concrete', 'paving_stones', 'concrete:plates', 'concrete:lanes', 'sett', 'metal', 'wood'}
+UNPAVED = {'unpaved', 'gravel', 'fine_gravel', 'dirt', 'earth', 'ground', 'grass', 'sand', 'mud', 'compacted', 'rock',
+           'pebblestone', 'woodchips'}
+TRAIL_TAGS = ('name', 'description', 'sac_scale', 'surface', 'operator', 'roundtrip', 'dog', 'access', 'foot',
+              'trail_visibility', 'highway', 'wheelchair', 'route')
+CAMP_TAGS = ('name', 'description', 'operator', 'fee', 'tents', 'caravans', 'toilets', 'drinking_water', 'shower',
+             'power_supply', 'reservation', 'website', 'phone', 'backcountry', 'access', 'tourism', 'openfire',
+             'campfire', 'dog')
+TK_TRAIL, TK_ROUTE, TK_CAMP = 0, 1, 2
+TF_LOOP, TF_PAVED, TF_UNPAVED = 1, 2, 4
+# what a camp has (bits)
+CF_TENTS, CF_RV, CF_TOILETS, CF_WATER, CF_SHOWERS, CF_FEE, CF_FREE, CF_POWER, CF_FIRE, CF_DOGS, CF_RESERVE = (1 << i for i in range(11))
+MAX_TRAIL_PTS = 1000   # a trail's line, as a hike follows it (the CYD holds it too)
+DIFFICULTY = ('Easy', 'Moderate', 'Hard', 'Expert')
+
+
+def keep_tags(t, keys):
+    return {k: t.get(k) for k in keys if t.get(k)}
+
+
+def trailish(t):
+    """A named way that is a trail (not a sidewalk, a driveway or a forest road)."""
+    hw = t.get('highway')
+    if hw not in ('path', 'footway', 'track', 'bridleway', 'cycleway', 'steps', 'pedestrian'):
+        return False
+    if t.get('footway') in ('sidewalk', 'crossing', 'traffic_island', 'access_aisle') or t.get('foot') == 'no':
+        return False
+    if t.get('access') in ('private', 'no') and t.get('foot') not in ('yes', 'designated', 'permissive'):
+        return False
+    nm = t.get('name', '')
+    if ROAD_WORD.search(nm) and not TRAIL_WORD.search(nm):
+        return False
+    if hw in ('path', 'bridleway'):
+        return True
+    return bool(TRAIL_WORD.search(nm)) or 'sac_scale' in t or 'trail_visibility' in t
+
+
+def read_trails(pbf, box, out):
+    """The walking routes, the named paths that are trails, camps, trailheads and car parks in the box."""
+    bx0, by0, bx1, by1 = box.bounds
+    routes = []
+    for o in osmium.FileProcessor(pbf, osmium.osm.RELATION).with_filter(OF.KeyFilter('route')):
+        t = o.tags
+        r, nm = t.get('route'), t.get('name', '')
+        if not nm or not (r in TRAIL_ROUTES or (r in ('bicycle', 'mtb', 'horse') and TRAIL_WORD.search(nm))):
+            continue
+        ws = [m.ref for m in o.members if m.type == 'w']
+        if ws:
+            routes.append((keep_tags(t, TRAIL_TAGS), ws))
+    want = {w for _, ws in routes for w in ws}
+    ways = {}
+
+    def inside(lon, lat):
+        return bx0 <= lon <= bx1 and by0 <= lat <= by1
+
+    fp = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY).with_locations().with_filter(OF.KeyFilter('highway', 'tourism', 'amenity'))
+    for o in fp:
+        t = o.tags
+        if o.is_node():
+            loc = o.location
+            if not loc.valid() or not inside(loc.lon, loc.lat):
+                continue
+            if t.get('highway') == 'trailhead':
+                out['heads'].append((loc.lon, loc.lat))
+            elif t.get('amenity') == 'parking':
+                out['parking'].append((loc.lon, loc.lat))
+            elif t.get('tourism') in ('camp_site', 'caravan_site') and t.get('name'):
+                out['camps'].append((keep_tags(t, CAMP_TAGS), loc.lon, loc.lat))
+            continue
+        named = bool(t.get('name'))
+        camp = named and t.get('tourism') in ('camp_site', 'caravan_site')
+        park = t.get('amenity') == 'parking'
+        trail = named and trailish(t)
+        if not (o.id in want or trail or camp or park):
+            continue
+        c = [(n.lon, n.lat) for n in o.nodes if n.location.valid()]
+        if len(c) < 2 or not any(inside(x, y) for x, y in c[::max(1, len(c) // 16)] + [c[-1]]):
+            continue
+        if o.id in want:
+            ways[o.id] = (c, keep_tags(t, ('surface', 'sac_scale')))
+        if trail:
+            out['paths'].append((keep_tags(t, TRAIL_TAGS), c))
+        if camp or park:
+            xs, ys = zip(*c)
+            if camp:
+                out['camps'].append((keep_tags(t, CAMP_TAGS), sum(xs) / len(xs), sum(ys) / len(ys)))
+            else:
+                out['parking'].append((sum(xs) / len(xs), sum(ys) / len(ys)))
+    for tags, ws in routes:
+        parts = [ways[w] for w in ws if w in ways]
+        if parts:
+            out['routes'].append((tags, [p[0] for p in parts], [p[1] for p in parts]))
+
+
+def seg_len(a):
+    return float(np.hypot(*np.diff(a, axis=0).T).sum()) if len(a) > 1 else 0.0
+
+
+def chain(parts, gap):
+    """One path through line pieces: the longest, then the piece whose end is nearest either end of the
+    path so far (within gap), again and again."""
+    rest = sorted((np.asarray(p, float) for p in parts if len(p) >= 2), key=lambda a: -seg_len(a))
+    if not rest:
+        return None
+    path = rest.pop(0)
+    while rest:
+        best = None
+        for i, a in enumerate(rest):
+            for at_end in (True, False):
+                pe = path[-1] if at_end else path[0]
+                for q in (a, a[::-1]):
+                    d = math.hypot(*(q[0] - pe)) if at_end else math.hypot(*(q[-1] - pe))
+                    if d <= gap and (best is None or d < best[0]):
+                        best = (d, i, at_end, q)
+        if best is None:
+            break
+        d, i, at_end, q = best
+        if at_end:
+            path = np.vstack([path, q[1:] if d < 1e-6 else q])
+        else:
+            path = np.vstack([q[:-1] if d < 1e-6 else q, path])
+        rest.pop(i)
+    return path
+
+
+def proj_list(c):
+    x, y = merc(np.array([p[0] for p in c], float), np.array([p[1] for p in c], float))
+    return np.column_stack([x, y])
+
+
+def fmt_len(m, imperial):
+    if imperial:
+        mi = m / 1609.344
+        return '%.1f mi' % mi if mi < 10 else '%.0f mi' % mi
+    return '%.1f km' % (m / 1000) if m < 10000 else '%.0f km' % (m / 1000)
+
+
+def fmt_time(minutes):
+    h, m = divmod(int(round(minutes / 5.0)) * 5 if minutes > 30 else int(round(minutes)), 60)
+    return '%d h %d min' % (h, m) if h and m else '%d h' % h if h else '%d min' % max(1, m)
+
+
+def make_trails(td, L, lgeom, areas, ageom, near, imperial, wbox):
+    """The trails and camps in trails.dat, in its order: dicts (kind, name, detail, desc, path in world
+    units from where you start, length in metres...)."""
+    out = []
+    # where people start: trailheads and car parks, else the road nearest an end
+    hp = td['heads'] + td['parking']
+    hx, hy = merc(np.array([p[0] for p in hp], float), np.array([p[1] for p in hp], float))
+    htree = shapely.STRtree(shapely.points(np.column_stack([hx, hy]))) if hp else None
+    roads = [i for i, l in enumerate(L) if l[0] in (L_MINOR, L_SERVICE, L_TERTIARY, L_SECONDARY, L_PRIMARY)]
+    rtree = shapely.STRtree(lgeom[roads]) if roads else None
+    parks = [(nm, ageom[i]) for i, (c, nm, _, _, _) in enumerate(areas)
+             if nm and c in (A_PARK, A_FOREST) and ageom[i] is not None and not ageom[i].is_empty]
+    ptree = shapely.STRtree([g for _, g in parks]) if parks else None
+
+    def mpu_at(y):
+        return meters_per_unit(unmerc(0, y)[1])
+
+    def nearest_m(tree, g, m, within):
+        if tree is None:
+            return math.inf
+        idx, dist = tree.query_nearest(g, max_distance=within / m, return_distance=True)
+        return float(dist.min()) * m if len(idx) else math.inf
+
+    def park_of(p, m):
+        if ptree is None:
+            return ''
+        g = shapely.Point(p)
+        idx = ptree.query(g, predicate='intersects')
+        if len(idx):   # the smallest that has it (a park inside a national forest: the park)
+            return min((parks[i] for i in idx), key=lambda q: q[1].area)[0]
+        idx = ptree.query_nearest(g, max_distance=250 / m)
+        return parks[idx[0]][0] if len(idx) else ''
+
+    def add(kind, tags, path, surfaces, sacs):
+        if path is None or len(path) < 2:
+            return
+        m = mpu_at(path[0][1])
+        length = seg_len(path) * m
+        if length < (200 if kind == TK_ROUTE else 300):
+            return
+        loop = math.hypot(*(path[-1] - path[0])) * m < 80
+        if loop:   # start where people do: the point nearest a trailhead or car park
+            line = shapely.LineString(path)
+            idx = htree.query_nearest(line, max_distance=400 / m) if htree is not None else []
+            if len(idx):
+                h = np.array([hx[idx[0]], hy[idx[0]]])
+                k = int(np.argmin(((path - h) ** 2).sum(1)))
+                ring = path[:-1] if math.hypot(*(path[-1] - path[0])) < 1e-6 else path
+                path = np.vstack([ring[k:], ring[:k + 1]])
+        else:      # the end nearer a trailhead or car park, else nearer a road
+            a, b = shapely.Point(path[0]), shapely.Point(path[-1])
+            sa, sb = nearest_m(htree, a, m, 600), nearest_m(htree, b, m, 600)
+            if sa == sb == math.inf:
+                sa, sb = nearest_m(rtree, a, m, 800), nearest_m(rtree, b, m, 800)
+            if sb < sa:
+                path = path[::-1]
+        if not wbox.contains(shapely.Point(path[0])):
+            return
+        tol, line = 2.0 / m, shapely.LineString(path)
+        s = shapely.simplify(line, tol)
+        while len(s.coords) > MAX_TRAIL_PTS:
+            tol *= 1.6
+            s = shapely.simplify(line, tol)
+        path = np.asarray(s.coords)
+        length = seg_len(path) * m   # the line as kept (what the deck measures)
+        su = [s for s in surfaces if s]
+        paved = sum(s in PAVED for s in su)
+        unpaved = sum(s in UNPAVED for s in su)
+        sac = [SAC[s] for s in sacs if s in SAC]
+        rated = bool(sac)
+        diff = max(sac) if sac else 0 if paved > unpaved or length < 3000 else 1 if length < 10000 else 2
+        speed = (4.5 if paved > unpaved else 4.0, 3.5, 3.0, 2.4)[diff]     # km/h
+        est = length / 1000 / speed * 60
+        nm = latin1(tags.get('name', ''))
+        park = park_of(path[0], m)
+        detail = park if park and park.lower() != nm.lower() else near(path[0][0], path[0][1])
+        # what it is, in a few words: its own description first, then what the map knows
+        said = []
+        if tags.get('description'):
+            said.append(latin1(tags['description']).rstrip('.') + '.')
+        ground = ' paved' if paved > unpaved else ''
+        said.append('A %s%s %s%s%s.' % (fmt_len(length, imperial), ground, 'loop' if loop else 'trail',
+                                        ('' if not park or park.lower() in nm.lower() else ' in %s' % park if length < 4000 else
+                                         ', starting at %s' % park),
+                                        ', on dirt and gravel' if unpaved > paved else ''))
+        if not loop:
+            said.append('%s there and back.' % fmt_len(2 * length, imperial))
+        if rated:
+            said.append(('Easy going.', 'Some climbs and rough ground.', 'Steep and rough in places: good shoes.',
+                         'Scrambling: sure footing needed.')[diff])
+        dog = tags.get('dog')
+        if dog in ('leashed', 'yes', 'no'):
+            said.append({'leashed': 'Dogs on a leash.', 'yes': 'Dogs welcome.', 'no': 'No dogs.'}[dog])
+        if tags.get('wheelchair') == 'yes':
+            said.append('Wheelchair friendly.')
+        if tags.get('operator'):
+            said.append('Run by %s.' % latin1(tags['operator']))
+        r = 2 if length >= 15000 else 4 if length >= 5000 else 6 if length >= 2000 else 8
+        out.append(dict(kind=kind, name=nm, detail=detail, desc=' '.join(said)[:600], path=path, length=length,
+                        est_min=int(round(est)), diff=diff, flags=(TF_LOOP if loop else 0) | (TF_PAVED if paved > unpaved else 0) |
+                        (TF_UNPAVED if unpaved > paved else 0), surface=1 if paved > unpaved else 2 if unpaved else 0,
+                        dog={'leashed': 1, 'yes': 1, 'no': 2}.get(dog, 0), facil=0, rank=r,
+                        what='Loop trail' if loop else 'Trail'))
+
+    # routes first: they are what people mean by "the trail"
+    route_lines = []
+    for tags, parts, ptags in td['routes']:
+        if tags.get('route') != 'hiking' and not TRAIL_WORD.search(tags.get('name', '')):
+            continue   # a town's walking tour, a school's walking route
+        pieces = [np.asarray(p.coords) for p in shapely.get_parts(shapely.line_merge(shapely.multilinestrings(
+            [shapely.LineString(proj_list(c)) for c in parts])))]
+        if not pieces:
+            continue
+        m = mpu_at(pieces[0][0][1])
+        path = chain(pieces, 150 / m)
+        n0 = len(out)
+        add(TK_ROUTE, tags, path, [t.get('surface') for t in ptags] + [tags.get('surface')],
+            [t.get('sac_scale') for t in ptags] + [tags.get('sac_scale')])
+        if len(out) > n0:
+            route_lines.append(shapely.LineString(out[-1]['path']))
+    rtrees = shapely.STRtree(route_lines) if route_lines else None
+    # named paths: each connected stretch of a name is a trail (the "Blue Trail" of one park, then another's)
+    by_name = {}
+    for tags, c in td['paths']:
+        by_name.setdefault(tags['name'], []).append((tags, c))
+    for nm, items in by_name.items():
+        merged = shapely.line_merge(shapely.multilinestrings([shapely.LineString(proj_list(c)) for _, c in items]))
+        pieces = [np.asarray(p.coords) for p in shapely.get_parts(merged) if p.length > 0]
+        if not pieces:
+            continue
+        m = mpu_at(pieces[0][0][1])
+        parent = list(range(len(pieces)))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        if len(pieces) > 1:
+            tree = shapely.STRtree([shapely.LineString(p) for p in pieces])
+            for i, p in enumerate(pieces):
+                for e in (p[0], p[-1]):
+                    for j in tree.query(shapely.Point(e).buffer(25 / m)):
+                        parent[find(i)] = find(int(j))
+        groups = {}
+        for i in range(len(pieces)):
+            groups.setdefault(find(i), []).append(pieces[i])
+        tags = dict(items[0][0])
+        for g in groups.values():
+            path = chain(g, 25 / m)
+            if path is None:
+                continue
+            if rtrees is not None:   # mostly along a route (the route's own ways, by another name): the route has it
+                _, dist = rtrees.query_nearest(shapely.points(path), return_distance=True, all_matches=False)
+                if np.mean(dist * m < 25) > 0.6:
+                    continue
+            add(TK_TRAIL, tags, path, [t.get('surface') for t, _ in items], [t.get('sac_scale') for t, _ in items])
+    # the same trail twice (a route both ways, a route and its copy): once
+    keep, seen = [], {}
+    for tr in sorted(out, key=lambda t: -t['length']):
+        k = tr['name'].lower()
+        p0, p1 = tr['path'][0], tr['path'][-1]
+        m = mpu_at(p0[1])
+        if any(min(math.hypot(*(p0 - q0)), math.hypot(*(p0 - q1))) * m < 300 and min(math.hypot(*(p1 - q0)), math.hypot(*(p1 - q1))) * m < 300
+               for q0, q1 in seen.get(k, ())):
+            continue
+        seen.setdefault(k, []).append((p0, p1))
+        keep.append(tr)
+    out = keep
+    # camps
+    done = []
+    for tags, lon, lat in td['camps']:
+        x, y = merc(lon, lat)
+        p = np.array([[float(x), float(y)]])
+        if not wbox.contains(shapely.Point(p[0])):
+            continue
+        m = mpu_at(p[0][1])
+        nm = latin1(tags.get('name', ''))
+        if any(nm == d[0] and math.hypot(*(p[0] - d[1])) * m < 400 for d in done):
+            continue   # the same camp as a point and as an area
+        done.append((nm, p[0]))
+        g = tags.get
+        rv = g('tourism') == 'caravan_site' or g('caravans') == 'yes'
+        back = g('backcountry') == 'yes'
+        f = 0
+        f |= CF_TENTS if g('tents') != 'no' and g('tourism') == 'camp_site' else 0
+        f |= CF_RV if rv else 0
+        f |= CF_TOILETS if g('toilets') in ('yes', 'flush', 'pitlatrine') else 0
+        f |= CF_WATER if g('drinking_water') == 'yes' else 0
+        f |= CF_SHOWERS if g('shower') in ('yes', 'hot') else 0
+        f |= CF_FEE if g('fee') == 'yes' else CF_FREE if g('fee') == 'no' else 0
+        f |= CF_POWER if g('power_supply') == 'yes' else 0
+        f |= CF_FIRE if 'yes' in (g('openfire'), g('campfire')) else 0
+        f |= CF_DOGS if g('dog') in ('yes', 'leashed') else 0
+        f |= CF_RESERVE if g('reservation') in ('required', 'recommended', 'yes') else 0
+        what = 'Backcountry campsite' if back else 'RV park' if g('tourism') == 'caravan_site' else 'Campground'
+        has = [w for b, w in ((CF_TENTS, 'tent sites'), (CF_RV, 'RV sites'), (CF_POWER, 'power'), (CF_TOILETS, 'toilets'),
+                              (CF_SHOWERS, 'showers'), (CF_WATER, 'drinking water'), (CF_FIRE, 'fire rings')) if f & b]
+        said = []
+        if g('description'):
+            said.append(latin1(g('description')).rstrip('.') + '.')
+        park = park_of(p[0], m)
+        said.append('%s%s%s.' % (what, ' in ' + park if park and park.lower() not in nm.lower() else '',
+                                 ' with ' + (', '.join(has[:-1]) + ' and ' + has[-1] if len(has) > 1 else has[0]) if has else ''))
+        if f & CF_FEE:
+            said.append('Fee to stay.')
+        elif f & CF_FREE:
+            said.append('Free to stay.')
+        if f & CF_RESERVE:
+            said.append('Reservations %s.' % ('required' if g('reservation') == 'required' else 'recommended'))
+        if f & CF_DOGS:
+            said.append('Dogs allowed.')
+        if g('operator'):
+            said.append('Run by %s.' % latin1(g('operator')))
+        if g('phone'):
+            said.append('Phone %s.' % latin1(g('phone')))
+        if g('website'):
+            said.append(latin1(g('website')))
+        detail = park if park and park.lower() != nm.lower() else near(p[0][0], p[0][1])
+        out.append(dict(kind=TK_CAMP, name=nm, detail=detail, desc=' '.join(said)[:600], path=p, length=0, est_min=0,
+                        diff=255, flags=0, surface=0, dog=0, facil=f, rank=5, what=what))
+    return out
+
+
+def write_trails(path, trails):
+    """trails.dat (shared/maptrails.h): a header, an index entry a trail, then their records."""
+    idx, recs = bytearray(), bytearray()
+    base = 32 + 32 * len(trails)
+    for tr in trails:
+        p = tr['path']
+        q = np.rint(p).astype(np.int64) >> 5   # 32 world units: a quarter metre or so
+        rec = bytearray()
+        for s in (tr['name'], tr['detail']):
+            e = s.encode('latin-1', 'replace')[:255]
+            rec.append(len(e))
+            rec += e
+        d = tr['desc'].encode('latin-1', 'replace')[:900]
+        rec += struct.pack('<H', len(d)) + d
+        rec += struct.pack('<BBH', tr['surface'], tr['dog'], tr['facil'])
+        rec += struct.pack('<HII', len(q), int(q[0][0]), int(q[0][1]))
+        px, py = int(q[0][0]), int(q[0][1])
+        for x, y in q[1:].tolist():
+            uv(rec, zz(x - px))
+            uv(rec, zz(y - py))
+            px, py = x, y
+        (sx, sy), (ex, ey) = p[0], p[-1]
+        idx += struct.pack('<6IHBBB3x', int(sx), int(sy), int(ex), int(ey), base + len(recs), int(tr['length']),
+                           min(65535, tr['est_min']), tr['kind'], tr['flags'], tr['diff'])
+        recs += rec
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sHHII', b'TDTR', 1, 0, len(trails), 32) + bytes(16) + idx + recs)
+
+
 # ---------------------------------------------------------------- encoding
 def uv(b, v):
     while True:
@@ -639,27 +1079,105 @@ def drop_priority(cls, rank=0):
         return 6
     if cls in (L_STREAM, A_GRASS, A_PITCH, A_COMMERCIAL):
         return 5
-    if cls == P_POI:
+    if cls in (P_POI, L_TRAIL):
         return 4
     if cls in (A_INDUSTRIAL, A_CEMETERY, A_FOREST):
         return 3
     if cls in (L_LINK, L_RUNWAY, A_APRON):
         return 2
-    if cls in (L_RAIL, L_TERTIARY, A_CAMPUS, A_HOSPITAL):
+    if cls in (L_RAIL, L_TERTIARY, A_CAMPUS, A_HOSPITAL, P_TRAIL, P_CAMP):
         return 1
     return 0
 
 
+LV = None   # the level being made (build() sets it; tile_rows reads it, in this process or a forked one)
+
+
+def tile_rows(rows):
+    """The tiles of some rows of the level in LV: {(tx, ty): bytes}, features dropped to fit."""
+    span, unit = LV['span'], LV['unit']
+    ltree, lparts, lmeta = LV['ltree'], LV['lparts'], LV['lmeta']
+    atree, aparts, ameta = LV['atree'], LV['aparts'], LV['ameta']
+    m = MARGIN * unit
+    out, dropped = {}, 0
+    for ty in rows:
+        for tx in range(LV['tx0'], LV['tx1'] + 1):
+            b = TileBuilder()
+            ox, oy = tx * span, ty * span
+            rect = (ox - m, oy - m, ox + span + m, oy + span + m)
+            rbox = shapely.box(*rect)
+            if atree is not None:
+                idx = atree.query(rbox)
+                if len(idx):
+                    clipped = shapely.clip_by_rect(np.array([aparts[i] for i in idx], dtype=object), *rect)
+                    for i, g in zip(idx, clipped):
+                        if g is None or g.is_empty:
+                            continue
+                        c = ameta[i]
+                        body = bytearray()
+                        rings = []
+                        for poly in polygons(g):
+                            for ring in [poly.exterior] + list(poly.interiors):
+                                q = quant(np.asarray(ring.coords), ox, oy, unit, closed=True)
+                                if len(q) >= 3:
+                                    rings.append(q)
+                        if not rings:
+                            continue
+                        uv(body, len(rings))
+                        for q in rings:
+                            uv(body, len(q))
+                            enc_pts(body, q)
+                        b.add((c, 0), drop_priority(c), c, 0, '', body)
+            if ltree is not None:
+                idx = ltree.query(rbox)
+                if len(idx):
+                    clipped = shapely.clip_by_rect(np.array([lparts[i] for i in idx], dtype=object), *rect)
+                    for i, g in zip(idx, clipped):
+                        if g is None or g.is_empty:
+                            continue
+                        c, fl, lab = lmeta[i]
+                        for part in shapely.get_parts(g):
+                            if part.geom_type != 'LineString':
+                                continue
+                            q = quant(np.asarray(part.coords), ox, oy, unit)
+                            if len(q) < 2:
+                                continue
+                            body = bytearray()
+                            uv(body, len(q))
+                            enc_pts(body, q)
+                            # bridges after everything else of theirs, tunnels first
+                            order = (100 + c + (40 if fl & FL_BRIDGE else 0) - (40 if fl & FL_TUNNEL else 0), 0)
+                            b.add(order, drop_priority(c), c, fl, lab, body)
+            for f in LV['labels'].get((tx, ty), ()):
+                b.add(*f)
+            if b.feats:
+                data, d = b.encode(MAX_TILE)
+                dropped += d
+                out[(tx, ty)] = data
+    return out, dropped
+
+
+
 # ---------------------------------------------------------------- the pack
-def build(name, lat, lon, radius, buildings, out_root):
+def build(name, lat, lon, radius, buildings, out_root, region=None, open_zoom=13, jobs=1):
     t_start = time.time()
-    dlat = radius / 111.32
-    dlon = radius / (111.32 * math.cos(math.radians(lat)))
-    box = shapely.box(lon - dlon, lat - dlat, lon + dlon, lat + dlat)
-    regs = regions_for(box)
-    if not regs:
-        sys.exit('no Geofabrik extract covers %.4f, %.4f' % (lat, lon))
-    print('%s: %.1f km around %.4f, %.4f, from %s' % (name, radius, lat, lon, ', '.join(r[2] for r in regs)))
+    if region:   # a whole extract: its own data only, out to its outline's box
+        outline, reg = region_by_id(region)
+        regs = [reg]
+        bx0, by0, bx1, by1 = outline.bounds
+        box = shapely.box(bx0, by0, bx1, by1)
+        levels = REGION_LEVELS
+        print('%s: all of %s, from %s' % (name, region, reg[2]))
+    else:
+        dlat = radius / 111.32
+        dlon = radius / (111.32 * math.cos(math.radians(lat)))
+        bx0, by0, bx1, by1 = lon - dlon, lat - dlat, lon + dlon, lat + dlat
+        box = shapely.box(bx0, by0, bx1, by1)
+        regs = regions_for(box)
+        levels = LEVELS
+        if not regs:
+            sys.exit('no Geofabrik extract covers %.4f, %.4f' % (lat, lon))
+        print('%s: %.1f km around %.4f, %.4f, from %s' % (name, radius, lat, lon, ', '.join(r[2] for r in regs)))
     rd = Reader(box, buildings)
     paths = []
     for _, rid, rname, url, _ in regs:
@@ -669,7 +1187,8 @@ def build(name, lat, lon, radius, buildings, out_root):
         paths.append(path)
     # what was read is kept, so building the same city again (another look, another size) is quick
     stamp = '|'.join('%s:%d' % (os.path.basename(p), os.path.getmtime(p)) for p in paths)
-    cache = os.path.join(DATA, 'cache', '%s-%.4f-%.4f-%g%s.pickle' % (re.sub(r'\W+', '_', name.lower()), lat, lon, radius, '-b' if buildings else ''))
+    where = re.sub(r'\W+', '_', region) if region else '%.4f-%.4f-%g' % (lat, lon, radius)
+    cache = os.path.join(DATA, 'cache', '%s-%s%s.pickle' % (re.sub(r'\W+', '_', name.lower()), where, '-b' if buildings else ''))
     got = None
     if os.path.exists(cache):
         with open(cache, 'rb') as f:
@@ -695,8 +1214,8 @@ def build(name, lat, lon, radius, buildings, out_root):
     rd.areas = [(c, nm, g, poi if poi and keep_poi(poi[0], nm) else None, golf) for (c, nm, g, poi, golf) in rd.areas]
 
     # world coordinates
-    wx0, wy1 = merc(lon - dlon, lat - dlat)
-    wx1, wy0 = merc(lon + dlon, lat + dlat)
+    wx0, wy1 = merc(bx0, by0)
+    wx1, wy0 = merc(bx1, by1)
     wx0, wy0, wx1, wy1 = float(wx0), float(wy0), float(wx1), float(wy1)
     wbox = shapely.box(wx0, wy0, wx1, wy1)
     L = rd.lines
@@ -728,30 +1247,89 @@ def build(name, lat, lon, radius, buildings, out_root):
             b = g.bounds
             pois.append(poi + (nm, p.x, p.y, max(b[2] - b[0], b[3] - b[1])))
 
+    # where a thing is: its neighbourhood, else the nearest town
+    hoods = [(x, y, nm) for (c, r, imp, z, nm, x, y) in places if c in (P_SUBURB, P_NEIGHBOURHOOD)]
+    towns = [(x, y, nm) for (c, r, imp, z, nm, x, y) in places if c in (P_CITY, P_TOWN)]
+    grid = {}
+    G = 2000 / mpu
+    for h in hoods:
+        grid.setdefault((int(h[0] // G), int(h[1] // G)), []).append(h)
+    town_x = np.array([h[0] for h in towns], float)
+    town_y = np.array([h[1] for h in towns], float)
+
+    def nearest_town(x, y, own=None, default=''):
+        if not towns:
+            return default
+        d = (town_x - x) ** 2 + (town_y - y) ** 2
+        i = int(np.argmin(d))
+        if towns[i][2] == own:
+            d[i] = np.inf
+            i = int(np.argmin(d))
+            if not np.isfinite(d[i]):
+                return default
+        return towns[i][2]
+
+    def near(x, y, own=None):
+        best, bd = None, (2500 / mpu) ** 2
+        gx, gy = int(x // G), int(y // G)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for h in grid.get((gx + dx, gy + dy), ()):
+                    d = (h[0] - x) ** 2 + (h[1] - y) ** 2
+                    if d < bd and h[2] != own:
+                        best, bd = h[2], d
+        if best:
+            return best
+        return nearest_town(x, y, own)
+
+    units = 1 if 'us' in regs[0][4] else 0   # miles in the US, kilometres elsewhere
+
+    # ---- trails and camps (read once, like the rest)
+    tcache = cache.replace('.pickle', '-trails.pickle')
+    td = None
+    if os.path.exists(tcache):
+        with open(tcache, 'rb') as f:
+            td = pickle.load(f)
+        if td.get('stamp') != stamp:
+            td = None
+    if td is None:
+        td = dict(stamp=stamp, routes=[], paths=[], camps=[], heads=[], parking=[])
+        for path in paths:
+            print('  reading the trails in %s' % os.path.basename(path), flush=True)
+            read_trails(path, box, td)
+        with open(tcache, 'wb') as f:
+            pickle.dump(td, f, protocol=4)
+    t0 = time.time()
+    trails = make_trails(td, L, lgeom, rd.areas, agoem_raw, near, units, wbox)
+    nt = sum(tr['kind'] != TK_CAMP for tr in trails)
+    print('  %d trails (%.0f %s), %d camps (%.0fs)' % (nt, sum(tr['length'] for tr in trails) / (1609.344 if units else 1000),
+                                                    'mi' if units else 'km', len(trails) - nt, time.time() - t0), flush=True)
+    # their lines go into the tiles with the rest
+    tl = [tr for tr in trails if tr['kind'] != TK_CAMP]
+    if tl:
+        L = L + [(L_TRAIL, 0, tr['name'], tr['name'], None) for tr in tl]
+        lgeom = np.concatenate([lgeom, np.array([shapely.LineString(tr['path']) for tr in tl], dtype=object)])
+
     # ---- the tiles, level by level
     os.makedirs(out_root, exist_ok=True)
     tiles = {}   # (t, x, y) -> bytes
     level_info = []
-    for li, (t, zmin) in enumerate(LEVELS):
+    for li, (t, zmin) in enumerate(levels):
         t0 = time.time()
         span = W32 / (1 << t)
         unit = span / 4096.0
-        zmax = LEVELS[li + 1][1] if li + 1 < len(LEVELS) else 99   # the zoom the next level takes over
-        zc = 10 if li == 0 else zmin + 0.5                           # the zoom its content is made for
-        tol = (0.4 if li == len(LEVELS) - 1 else 0.5) * 2.0 ** (24 - zc)
+        zmax = levels[li + 1][1] if li + 1 < len(levels) else 99   # the zoom the next level takes over
+        zc = zmax - 1 if li == 0 else zmin + 0.5                     # the zoom its content is made for
+        tol = (0.4 if li == len(levels) - 1 else 0.5) * 2.0 ** (24 - zc)
         px_area = (2.0 ** (zc - 24)) ** 2           # px^2 per world unit^2 at that zoom
-        tb = {}
-
-        def builder(tx, ty):
-            k = (tx, ty)
-            if k not in tb:
-                tb[k] = TileBuilder()
-            return tb[k]
+        # a state's levels under zoom 10 cover a lot of ground in a tile: fewer, plainer things, so it fits
+        coarse = zc < 10
+        px = 2.0 ** (24 - zc)                       # world units per pixel at that zoom
 
         # lines: merged by class, name and flags, then simplified
         groups = {}
         for i, (c, fl, nm, lab, _) in enumerate(L):
-            if LINE_ZOOM.get(c, 99) >= zmax:
+            if LINE_ZOOM.get(c, 99) >= zmax or (c == L_PRIMARY and zc < 8):   # furthest out: highways only
                 continue
             gfl = 0 if t <= 11 or c in (L_RAIL, L_SUBWAY, L_RIVER, L_STREAM) else fl   # coarse levels: one line, no bridges
             groups.setdefault((c, gfl, lab if LABEL_ZOOM.get(c, 99) < zmax else ''), []).append(i)
@@ -761,7 +1339,7 @@ def build(name, lat, lon, radius, buildings, out_root):
         lparts, lmeta = [], []
         for k, g in zip(gkeys, merged):
             for p in shapely.get_parts(g):
-                if p.is_empty or p.length < tol:
+                if p.is_empty or p.length < tol or (coarse and k[0] == L_PRIMARY and p.length < 16 * px):
                     continue
                 lparts.append(p)
                 lmeta.append(k)
@@ -778,62 +1356,15 @@ def build(name, lat, lon, radius, buildings, out_root):
             aparts.append(g)
             ameta.append(c)
         if aparts:
-            aparts = list(shapely.simplify(np.array(aparts, dtype=object), tol, preserve_topology=True))
+            aparts = list(shapely.simplify(np.array(aparts, dtype=object), tol * (2 if coarse else 1), preserve_topology=True))
         # the tile range
         tx0, ty0 = int(wx0 // span), int(wy0 // span)
         tx1, ty1 = int(wx1 // span), int(wy1 // span)
         nx, ny = tx1 - tx0 + 1, ty1 - ty0 + 1
         ltree = shapely.STRtree(lparts) if lparts else None
         atree = shapely.STRtree(aparts) if aparts else None
-        m = MARGIN * unit
-        for ty in range(ty0, ty1 + 1):
-            for tx in range(tx0, tx1 + 1):
-                ox, oy = tx * span, ty * span
-                rect = (ox - m, oy - m, ox + span + m, oy + span + m)
-                rbox = shapely.box(*rect)
-                if atree is not None:
-                    idx = atree.query(rbox)
-                    if len(idx):
-                        clipped = shapely.clip_by_rect(np.array([aparts[i] for i in idx], dtype=object), *rect)
-                        for i, g in zip(idx, clipped):
-                            if g is None or g.is_empty:
-                                continue
-                            c = ameta[i]
-                            body = bytearray()
-                            rings = []
-                            for poly in polygons(g):
-                                for ring in [poly.exterior] + list(poly.interiors):
-                                    q = quant(np.asarray(ring.coords), ox, oy, unit, closed=True)
-                                    if len(q) >= 3:
-                                        rings.append(q)
-                            if not rings:
-                                continue
-                            uv(body, len(rings))
-                            for q in rings:
-                                uv(body, len(q))
-                                enc_pts(body, q)
-                            builder(tx, ty).add((c, 0), drop_priority(c), c, 0, '', body)
-                if ltree is not None:
-                    idx = ltree.query(rbox)
-                    if len(idx):
-                        clipped = shapely.clip_by_rect(np.array([lparts[i] for i in idx], dtype=object), *rect)
-                        for i, g in zip(idx, clipped):
-                            if g is None or g.is_empty:
-                                continue
-                            c, fl, lab = lmeta[i]
-                            for part in shapely.get_parts(g):
-                                if part.geom_type != 'LineString':
-                                    continue
-                                q = quant(np.asarray(part.coords), ox, oy, unit)
-                                if len(q) < 2:
-                                    continue
-                                body = bytearray()
-                                uv(body, len(q))
-                                enc_pts(body, q)
-                                # bridges after everything else of theirs, tunnels first
-                                order = (100 + c + (40 if fl & FL_BRIDGE else 0) - (40 if fl & FL_TUNNEL else 0), 0)
-                                builder(tx, ty).add(order, drop_priority(c), c, fl, lab, body)
-        # points (labels)
+        # points (labels), by tile
+        labels = {}
         pts = []
         for (c, r, imp, z, nm, x, y) in places:
             if PLACE_ZOOM.get(c, 0) >= zmax or (c == P_TOWN and r >= 4 and zmax <= 11):
@@ -867,15 +1398,37 @@ def build(name, lat, lon, radius, buildings, out_root):
             q = quant(np.array([[x, y]]), tx * span, ty * span, unit)
             body = bytearray()
             enc_pts(body, q)
-            builder(tx, ty).add((300 + r, c), drop_priority(c, r), c, min(15, r) << 4, nm, body)
-        # encode
+            labels.setdefault((tx, ty), []).append(((300 + r, c), drop_priority(c, r), c, min(15, r) << 4, nm, body))
+        # trail and camp markers: the point, then the trail's number in trails.dat (to tap)
+        for i, tr in enumerate(trails):
+            c = P_CAMP if tr['kind'] == TK_CAMP else P_TRAIL
+            if marker_zoom(c, tr['rank']) >= zmax:
+                continue
+            x, y = tr['path'][0]
+            tx, ty = int(x // span), int(y // span)
+            if not (tx0 <= tx <= tx1 and ty0 <= ty <= ty1):
+                continue
+            body = bytearray()
+            enc_pts(body, quant(np.array([[x, y]]), tx * span, ty * span, unit))
+            uv(body, i)
+            labels.setdefault((tx, ty), []).append(((290 + tr['rank'], c), drop_priority(c), c, tr['rank'] << 4, tr['name'], body))
+        # the tiles, a few rows at a time (in worker processes for a big pack: they share LV by fork)
+        global LV
+        LV = dict(span=span, unit=unit, tx0=tx0, tx1=tx1, ltree=ltree, lparts=lparts, lmeta=lmeta,
+                  atree=atree, aparts=aparts, ameta=ameta, labels=labels)
+        rows = list(range(ty0, ty1 + 1))
+        chunks = [rows[i:i + 4] for i in range(0, len(rows), 4)]
         sizes, dropped = [], 0
-        for (tx, ty), b in tb.items():
-            data, d = b.encode(MAX_TILE)
+        pool = multiprocessing.get_context('fork').Pool(jobs) if jobs > 1 and len(chunks) > 1 else None
+        for got, d in (pool.imap_unordered(tile_rows, chunks) if pool else map(tile_rows, chunks)):
             dropped += d
-            if len(b.feats):
+            for (tx, ty), data in got.items():
                 tiles[(t, tx, ty)] = data
                 sizes.append(len(data))
+        if pool:
+            pool.close()
+            pool.join()
+        LV = None
         level_info.append((t, zmin, tx0, ty0, nx, ny))
         sizes.sort()
         print('  zoom %2d: %3d tiles, %6.1f KB, biggest %5.1f KB, median %4.1f KB%s (%.0fs)' % (
@@ -883,13 +1436,12 @@ def build(name, lat, lon, radius, buildings, out_root):
             ', %d features dropped to fit' % dropped if dropped else '', time.time() - t0), flush=True)
 
     # ---- map.tdm
-    units = 1 if 'us' in regs[0][4] else 0   # miles in the US, kilometres elsewhere
     cxw, cyw = merc(lon, lat)
     nm = name.encode('latin-1', 'replace')[:27]
-    hdr = struct.pack('<IHBB4I2IHH28s', 0x314D4454, 1, len(LEVELS), units, int(wx0), int(wy0), int(wx1), int(wy1),
-                      int(cxw), int(cyw), 13 * 256, 0, nm)
+    hdr = struct.pack('<IHBB4I2IHH28s', 0x314D4454, 1, len(levels), units, int(wx0), int(wy0), int(wx1), int(wy1),
+                      int(cxw), int(cyw), int(open_zoom * 256), 0, nm)
     assert len(hdr) == 64
-    table_off = 64 + 16 * len(LEVELS)
+    table_off = 64 + 16 * len(levels)
     lev = bytearray()
     tables = []
     off = table_off
@@ -914,31 +1466,6 @@ def build(name, lat, lon, radius, buildings, out_root):
     # ---- search
     recs = []    # kind, importance, zoom, name, x, y, detail
 
-    hoods = [(x, y, nm) for (c, r, imp, z, nm, x, y) in places if c in (P_SUBURB, P_NEIGHBOURHOOD)]
-    towns = [(x, y, nm) for (c, r, imp, z, nm, x, y) in places if c in (P_CITY, P_TOWN)]
-    grid = {}
-    G = 2000 / mpu
-    for h in hoods:
-        grid.setdefault((int(h[0] // G), int(h[1] // G)), []).append(h)
-
-    def near(x, y, own=None):
-        best, bd = None, (2500 / mpu) ** 2
-        gx, gy = int(x // G), int(y // G)
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for h in grid.get((gx + dx, gy + dy), ()):
-                    d = (h[0] - x) ** 2 + (h[1] - y) ** 2
-                    if d < bd and h[2] != own:
-                        best, bd = h[2], d
-        if best:
-            return best
-        bd = 1e30
-        for h in towns:
-            d = (h[0] - x) ** 2 + (h[1] - y) ** 2
-            if d < bd and h[2] != own:
-                best, bd = h[2], d
-        return best or ''
-
     def fit_zoom(ext):
         if ext <= 0:
             return 17
@@ -949,11 +1476,7 @@ def build(name, lat, lon, radius, buildings, out_root):
         if c in (P_CITY, P_TOWN):
             det = region_name
         else:   # a neighbourhood: the town it is in (the nearest one)
-            det, bd = region_name, 1e30
-            for h in towns:
-                d = (h[0] - x) ** 2 + (h[1] - y) ** 2
-                if d < bd and h[2] != nm:
-                    det, bd = h[2], d
+            det = nearest_town(x, y, nm, region_name)
         recs.append((K_PLACE, imp, z, nm, x, y, det))
     for (c, nm, x, y, a_m2, ext, golf) in area_labels:
         kind = {A_PARK: K_PARK, A_FOREST: K_PARK, A_CEMETERY: K_PARK, A_WATER: K_WATER, A_CAMPUS: K_CAMPUS,
@@ -971,6 +1494,14 @@ def build(name, lat, lon, radius, buildings, out_root):
             continue
         h = near(x, y)
         recs.append((kind, imp, fit_zoom(ext) if ext else 17, nm, x, y, lab + (' \xb7 ' + h if h else '')))
+    # trails and camps: where they start (the Cardputer finds the trail by that, to show it)
+    for tr in trails:
+        p = tr['path']
+        ext = float(max(np.ptp(p[:, 0]), np.ptp(p[:, 1]))) if len(p) > 1 else 0
+        camp = tr['kind'] == TK_CAMP
+        imp = 165 if camp else 150 + min(40, int(tr['length'] / 500))
+        recs.append((K_CAMP if camp else K_TRAIL, imp, fit_zoom(ext) if ext else 16, tr['name'], float(p[0][0]), float(p[0][1]),
+                     tr['what'] + (' \xb7 ' + tr['detail'] if tr['detail'] else '')))
     # streets: one record per name for each 2 km stretch, at the middle of its longest piece there
     by_name = {}
     for i, (c, fl, nm, lab, _) in enumerate(L):
@@ -987,7 +1518,7 @@ def build(name, lat, lon, radius, buildings, out_root):
             k = (int(mid.x // G), int(mid.y // G))
             if k not in best or p.length > best[k][0]:
                 best[k] = (p.length, mid.x, mid.y)
-        for k, (ln, x, y) in sorted(best.items(), key=lambda kv: -kv[1][0])[:8]:
+        for k, (ln, x, y) in sorted(best.items(), key=lambda kv: -kv[1][0])[:None if region else 8]:
             h = near(x, y)
             imp = STREET_IMPORTANCE[top] + min(10, int(ln * mpu / 500))
             recs.append((K_STREET, imp, 16 if top < L_PRIMARY else 15, nm, x, y, h))
@@ -1010,28 +1541,43 @@ def build(name, lat, lon, radius, buildings, out_root):
         idx += struct.pack('<10sBBHHI', k, -nimp, kind, cx, cy, off)
     open(os.path.join(out_root, 'names.dat'), 'wb').write(names)
     open(os.path.join(out_root, 'words.idx'), 'wb').write(idx)
+    write_trails(os.path.join(out_root, 'trails.dat'), trails)
     with open(os.path.join(out_root, 'info.txt'), 'w') as f:
-        f.write('name=%s\nregion=%s\ncenter=%.5f,%.5f\nradius=%g km\nunits=%s\nbuilt=%s\n'
+        f.write('name=%s\nregion=%s\ncenter=%.5f,%.5f\n%s\nunits=%s\nbuilt=%s\n'
                 'source=OpenStreetMap contributors (ODbL), via Geofabrik\n' % (
-                    name, ', '.join(r[2] for r in regs), lat, lon, radius, 'imperial' if units else 'metric',
-                    datetime.date.today().isoformat()))
+                    name, ', '.join(r[2] for r in regs), lat, lon, 'area=all of %s' % region if region else 'radius=%g km' % radius,
+                    'imperial' if units else 'metric', datetime.date.today().isoformat()))
     total = sum(os.path.getsize(os.path.join(out_root, f)) for f in os.listdir(out_root))
     print('  %d search records, %d words; pack %.1f MB in %s (%.0fs)' % (len(recs), len(wl), total / 1e6, out_root, time.time() - t_start))
 
 
 def main():
     ap = argparse.ArgumentParser(description='Build a TinyDeck Maps city pack from OpenStreetMap.')
-    ap.add_argument('city', nargs='?', help='a city from --list')
-    ap.add_argument('--list', action='store_true', help='the cities it knows')
+    ap.add_argument('city', nargs='?', help='a city or a whole region from --list')
+    ap.add_argument('--list', action='store_true', help='the cities and regions it knows')
+    ap.add_argument('--region', help='a whole Geofabrik extract (us/georgia), with --name and --center')
     ap.add_argument('--name', help='the name on the deck')
     ap.add_argument('--center', help='lat,lon')
     ap.add_argument('--radius', type=float, help='km around the centre')
     ap.add_argument('--buildings', action='store_true', help='draw building footprints at street zoom')
     ap.add_argument('--out', default=os.path.join(APP, 'release', 'sdcard', 'maps'), help='where packs go')
+    ap.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1), help='processes making tiles')
     a = ap.parse_args()
     if a.list:
         for k, (n, la, lo, r) in sorted(CITIES.items()):
             print('  %-16s %-16s %8.4f %9.4f  %2d km' % (k, n, la, lo, r))
+        for k, (n, rid, la, lo, z) in sorted(REGIONS.items()):
+            print('  %-16s %-16s %8.4f %9.4f  all of %s' % (k, n, la, lo, rid))
+        return
+    k = (a.city or '').lower().replace(' ', '-')
+    if k in REGIONS or a.region:
+        name, rid, lat, lon, z = REGIONS[k] if k in REGIONS else (a.name, a.region, None, None, 9)
+        if a.center:
+            lat, lon = (float(v) for v in a.center.split(','))
+        if not (name and lat is not None):
+            ap.error('--region needs --name and --center (where it opens)')
+        name = a.name or name
+        build(name, lat, lon, None, a.buildings, os.path.join(a.out, name), region=rid, open_zoom=z, jobs=a.jobs)
         return
     if a.city:
         k = a.city.lower().replace(' ', '-')
@@ -1045,7 +1591,7 @@ def main():
         lat, lon = (float(v) for v in a.center.split(','))
     name = a.name or name
     r = a.radius or r
-    build(name, lat, lon, r, a.buildings, os.path.join(a.out, name))
+    build(name, lat, lon, r, a.buildings, os.path.join(a.out, name), jobs=a.jobs)
 
 
 if __name__ == '__main__':

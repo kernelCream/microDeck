@@ -10,6 +10,7 @@
 #include "data.h"
 #include "deck.h"
 #include "etsy.h"
+#include "etsy_link.h"
 #include "insta.h"
 #include "store.h"
 #include "text.h"
@@ -721,6 +722,46 @@ static void handleKey(const KeyEv& e) {
     }
 }
 
+// ---------- touches on the CYD ----------
+// A key comes in as if typed; a tap that picks something (an order, a network) selects it first.
+
+static KeyEv keyFor(uint8_t k) {
+    KeyEv e;
+    e.any = true;
+    switch (k) {
+        case KC_ENTER: e.enter = true; break;
+        case KC_ESC: e.esc = true; break;
+        case KC_BACK: e.back = e.bksp = true; break;
+        case KC_TAB: e.tab = true; break;
+        case ' ': e.space = true; e.ch = ' '; break;
+        default: e.ch = (char)k; break;
+    }
+    return e;
+}
+
+static void handleTouch(const deck::Touch& t) {
+    switch (t.type) {
+        case deck::T_KEY:
+            if (t.a != KC_TOUCHED) handleKey(keyFor(t.a));
+            break;
+        case deck::T_OPEN:   // a row of the CYD's list: To ship / Shipped open the order, Payouts pick it
+            if ((app.screen != Screen::List && app.screen != Screen::Detail) || t.a > TAB_PAYOUTS) break;
+            if (t.b >= app.listSize(t.a)) break;
+            app.tab = t.a;
+            if (t.a == TAB_PAYOUTS) {
+                app.sel[t.a] = t.b;
+                clampList(t.a);
+            } else openDetail(t.b);
+            break;
+        case deck::T_PICK:   // a Wi-Fi network: as if picked and Enter pressed
+            if (t.a == PK_WIFI && app.screen == Screen::WifiScan && t.b < app.nets.size()) {
+                app.wifiSel = t.b;
+                handleKey(keyFor(KC_ENTER));
+            }
+            break;
+    }
+}
+
 // ---------- USB serial setup protocol ----------
 //   PING            -> PONG etsy-cardputer <version>
 //   STATUS          -> one line of JSON (no secrets)
@@ -992,6 +1033,15 @@ void loop() {
         wake();
         if (tools::dismissAlarm()) {
         } else if (!wasDimmed) handleKey(e);  // first key press only wakes the screen
+        needRedraw = true;
+    }
+    deck::Touch t;
+    while (deck::nextTouch(t)) {   // the CYD's taps, the same way
+        bool wasDimmed = dimmed;
+        wake();
+        if (t.type == deck::T_KEY && t.a == KC_TOUCHED) continue;   // just a finger on the glass: awake
+        if (tools::dismissAlarm()) {
+        } else if (!wasDimmed) handleTouch(t);
         needRedraw = true;
     }
 

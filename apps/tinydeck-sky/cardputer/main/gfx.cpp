@@ -32,6 +32,7 @@ int text_w(const char *s, int font)
 int text(int x, int y, const char *s, uint16_t c, int font)
 {
     const SkyFont &fn = F(font);
+    y -= fn.ascent;   // y is the baseline (the glyphs' offsets are from the top of the line)
     for (; *s; s++) {
         const SkyGlyph &g = fn.g[glyph_index((uint8_t)*s)];
         for (int j = 0; j < g.h; j++) {

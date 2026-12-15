@@ -1,5 +1,8 @@
 // TinyDeck Sky, the Cardputer: where and when, the view, the keys, and everything about what you
 // picked. Astronomy Engine (MIT, Don Cross) works out the sky; the CYD draws it.
+// A GPS module on the Grove port (its TX on G1 or G2, any usual baud: found by listening) gives the place
+// and sets the clock. The CYD-S3 holds the view while a finger moves it (SK_LOOK) and asks for the rest
+// with SK_CMD; it gets the time and place (SK_STATUS) and what's picked (SK_INFO) for its own screen.
 //
 //   core 1   the view: keys, 30 view packets a second to the CYD, this screen
 //   core 0   the link, and the slow astronomy (rise/set searches, tonight's summary)
@@ -9,6 +12,7 @@
 //        H J  -/+ one hour   D F  -/+ one day   R  now   I  info / tonight   Q  all the keys
 //        C lines  V names of constellations  N star names  M Milky Way  G grid  E ecliptic
 //        A atmosphere  B ground  O deep sky  Z night (red)   Fn [ ]  brightness   G0 held 2 s: Home
+//        L  here: the GPS fix, what's straight overhead, how dark it is   (on the place page) G  the GPS's place
 #include "hw.h"
 #include "kbd.h"
 #include "lcd.h"
@@ -19,6 +23,7 @@
 #include "sky_astro.h"
 #include "sky_data.h"
 #include "tdk_return.h"
+#include "nmea.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "nvs_flash.h"
@@ -113,6 +118,118 @@ static void fmt_time(double unix_s, char *out, int n, bool date)
 }
 static double unix_of(astro_time_t t) { return t.ut * 86400.0 + 946728000.0; }
 
+// ---------------------------------------------------------------- the GPS (Grove port, receive only)
+static const uart_port_t GPS_UART = UART_NUM_2;
+static const int GPS_PINS[2] = {1, 2};
+static const int GPS_BAUDS[] = {9600, 115200, 38400, 57600, 19200, 4800};
+static portMUX_TYPE s_gps_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    int state;            // SKG_*
+    int sats, inview, fix_type;
+    bool fix, have_alt, have_time;
+    double lat, lon;      // the place in use (moves on a change of 0.01 deg)
+    double flat, flon;    // the fix now
+    float alt, hdop;
+    int hh, mm, ss;       // UTC
+    uint32_t fix_at;
+    bool clock_from_gps;
+} s_gps;
+static bool s_gps_follow = true;    // the place follows the GPS (until a place is picked by hand)
+static volatile bool s_gps_moved;   // a new GPS place, for the main task
+static volatile bool s_bodies_stale, s_info_stale;
+
+static int64_t days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (int64_t)era * 146097 + doe - 719468;
+}
+
+static void gps_task(void *)
+{
+    uart_config_t c = {};
+    c.baud_rate = GPS_BAUDS[0];
+    c.data_bits = UART_DATA_8_BITS;
+    c.parity = UART_PARITY_DISABLE;
+    c.stop_bits = UART_STOP_BITS_1;
+    c.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    c.source_clk = UART_SCLK_DEFAULT;
+    if (uart_driver_install(GPS_UART, 2048, 0, 0, nullptr, 0) != ESP_OK) vTaskDelete(nullptr);
+    uart_param_config(GPS_UART, &c);
+    const int NC = 2 * (int)(sizeof GPS_BAUDS / sizeof GPS_BAUDS[0]);
+    int cand = -1, good = 0;
+    bool locked = false;
+    uint32_t t0 = 0, last_ok = 0, clock_at = 0;
+    static Gps g;
+    static NmeaLine L;
+    static uint8_t buf[256];
+    char line[100];
+    for (;;) {
+        uint32_t now = hw::millis();
+        if (cand < 0 || (!locked && now - t0 > 1600) || (locked && now - last_ok > 4000)) {
+            // the next pin and baud (or this one again, when it went quiet)
+            if (!(locked && cand >= 0)) cand = (cand + 1) % NC;
+            locked = false;
+            good = 0;
+            t0 = now;
+            L.in = false;
+            int pin = GPS_PINS[cand % 2];
+            uart_set_baudrate(GPS_UART, GPS_BAUDS[cand / 2]);
+            uart_set_pin(GPS_UART, UART_PIN_NO_CHANGE, pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+            gpio_set_pull_mode((gpio_num_t)pin, GPIO_PULLUP_ONLY);
+            uart_flush_input(GPS_UART);
+            portENTER_CRITICAL(&s_gps_mux);
+            s_gps.state = SKG_NONE;
+            s_gps.fix = false;
+            portEXIT_CRITICAL(&s_gps_mux);
+        }
+        int n = uart_read_bytes(GPS_UART, buf, sizeof buf, pdMS_TO_TICKS(50));
+        now = hw::millis();
+        bool rmc = false;
+        for (int i = 0; i < n; i++) {
+            if (nmea_feed(L, (char)buf[i], line, sizeof line) != 1) continue;
+            nmea_parse(g, line, now);
+            good++;
+            last_ok = now;
+            if (strstr(line, "RMC")) rmc = true;
+        }
+        if (!locked && good >= 2) { locked = true; ESP_LOGI(TAG, "GPS on G%d at %d baud", GPS_PINS[cand % 2], GPS_BAUDS[cand / 2]); }
+        if (!locked) continue;
+        bool fix = now - g.fix_at < 3000 && (g.quality > 0 || g.rmc_valid) && g.have_pos;
+        portENTER_CRITICAL(&s_gps_mux);
+        s_gps.state = fix ? SKG_FIX : SKG_NOFIX;
+        s_gps.sats = g.used;
+        s_gps.fix_type = g.fix_type;
+        s_gps.inview = 0;
+        for (int k = 0; k < SYS_N; k++) if (now - g.sys[k].at < 5000) s_gps.inview += g.sys[k].n;
+        s_gps.flat = g.lat, s_gps.flon = g.lon;
+        s_gps.have_alt = g.have_alt && fix, s_gps.alt = g.alt, s_gps.hdop = g.hdop;
+        s_gps.have_time = g.have_time, s_gps.hh = g.hh, s_gps.mm = g.mm, s_gps.ss = g.ss;
+        bool moved = fix && (!s_gps.fix || fabs(g.lat - s_gps.lat) > 0.01 || fabs(g.lon - s_gps.lon) > 0.01);
+        s_gps.fix = fix;
+        if (moved) s_gps.lat = g.lat, s_gps.lon = g.lon, s_gps.fix_at = now;
+        portEXIT_CRITICAL(&s_gps_mux);
+        if (moved) s_gps_moved = true;
+        // the satellites' clock: set ours from it (once a minute at most, when it's off by 2 s or more)
+        if (rmc && g.rmc_valid && g.have_date && g.have_time && (!s_clock_ok || now - clock_at > 60000)) {
+            double gps = (double)days_from_civil(2000 + g.yy, g.mo, g.dd) * 86400 + g.hh * 3600 + g.mm * 60 + g.ss;
+            if (!s_clock_ok || fabs(gps - real_now()) >= 2) {
+                bool first = !s_clock_ok;
+                struct timeval tv = {(time_t)gps, 0};
+                settimeofday(&tv, nullptr);
+                s_clock_ok = true;
+                s_gps.clock_from_gps = true;
+                if (first) to_now();
+                s_bodies_stale = true;
+                s_info_stale = true;
+                ESP_LOGI(TAG, "clock set from the GPS");
+            }
+            clock_at = now;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- the link
 static SemaphoreHandle_t s_tx;
 static void send(uint8_t type, const void *p, int n)
@@ -124,8 +241,10 @@ static void send(uint8_t type, const void *p, int n)
     xSemaphoreGive(s_tx);
 }
 struct Touch { uint8_t state; int16_t x, y; };
-static QueueHandle_t s_touch, s_pick;
+static QueueHandle_t s_touch, s_pick, s_look, s_cmd;
 struct Pick { uint8_t kind; uint16_t id; };
+struct Cmd { uint8_t cmd, arg; uint16_t id; };
+static volatile bool s_send_info = true;
 static volatile uint32_t s_cyd_heard;
 static volatile int s_cyd_fps, s_cyd_ms[2];
 
@@ -149,7 +268,10 @@ static void rx_task(void *)
             if (type == SK_TOUCH && len >= 5) { Touch t = {p[0], (int16_t)(p[1] | p[2] << 8), (int16_t)(p[3] | p[4] << 8)}; xQueueSend(s_touch, &t, 0); }
             else if (type == SK_PICK && len >= 3) { Pick k = {p[0], (uint16_t)(p[1] | p[2] << 8)}; xQueueSend(s_pick, &k, 0); }
             else if (type == SK_FPS && len >= 3) { s_cyd_fps = p[0]; s_cyd_ms[0] = p[1]; s_cyd_ms[1] = p[2]; }
-            else if (type == SK_REQ) { uint8_t b = (uint8_t)(SET.bright * 255 / 100); send(SK_BRIGHT, &b, 1); }
+            else if (type == SK_ZOOM && len >= 2) { Touch t = {3, (int16_t)(p[0] | p[1] << 8), 0}; xQueueSend(s_touch, &t, 0); }
+            else if (type == SK_LOOK && len >= (int)sizeof(sk_look_t)) { sk_look_t l; memcpy(&l, p, sizeof l); xQueueOverwrite(s_look, &l); }
+            else if (type == SK_CMD && len >= 4) { Cmd c = {p[0], p[1], (uint16_t)(p[2] | p[3] << 8)}; xQueueSend(s_cmd, &c, 0); }
+            else if (type == SK_REQ) { uint8_t b = (uint8_t)(SET.bright * 255 / 100); send(SK_BRIGHT, &b, 1); s_send_info = true; }
         }
     }
 }
@@ -159,8 +281,13 @@ static void link_start()
     s_tx = xSemaphoreCreateMutex();
     s_touch = xQueueCreate(16, sizeof(Touch));
     s_pick = xQueueCreate(4, sizeof(Pick));
+    s_look = xQueueCreate(1, sizeof(sk_look_t));
+    s_cmd = xQueueCreate(8, sizeof(Cmd));
     uart_config_t cfg = {};
-    cfg.baud_rate = SK_BAUD;
+    uint8_t kind = 0;   // the CYD TinyDeck Home saw up there: a CYD-S3 (2) takes the link at 5 Mbaud
+    nvs_handle_t h;
+    if (nvs_open("tdk", NVS_READONLY, &h) == ESP_OK) { nvs_get_u8(h, "cydkind", &kind); nvs_close(h); }
+    cfg.baud_rate = kind == 2 ? SK_BAUD_S3 : SK_BAUD;
     cfg.data_bits = UART_DATA_8_BITS;
     cfg.parity = UART_PARITY_DISABLE;
     cfg.stop_bits = UART_STOP_BITS_1;
@@ -188,6 +315,7 @@ struct Info {
     bool tonight;
 };
 static Info s_info;
+static volatile uint32_t s_info_ver;
 
 static void line_rs(Info &I, astro_body_t b, astro_observer_t obs, astro_time_t t)
 {
@@ -340,6 +468,7 @@ static void compute_info(double unix_s, uint8_t kind, uint16_t id)
     }
     xSemaphoreTake(s_info_mux, portMAX_DELAY);
     s_info = I;
+    s_info_ver = s_info_ver + 1;
     xSemaphoreGive(s_info_mux);
 }
 
@@ -399,7 +528,12 @@ static void search()
 // ---------------------------------------------------------------- the view
 static sk_view_t V;
 static double s_bodies_at = -1e18;
-enum Page { PG_INFO, PG_SEARCH, PG_PLACE, PG_KEYS, PG_COORDS, PG_TIME };
+enum Page { PG_INFO, PG_SEARCH, PG_PLACE, PG_KEYS, PG_COORDS, PG_TIME, PG_HERE };
+// what's above this place (worked out once a second, for the L page)
+static struct Here {
+    char con[32];     // the constellation straight overhead
+    double lst;       // local sidereal time, hours
+} s_here;
 static Page s_page = PG_INFO;
 static int s_city_sel;
 static char s_coord_text[32], s_time_text[24];
@@ -453,6 +587,11 @@ static void draw()
         if (s_rate == 0) snprintf(b, sizeof b, "paused");
         else snprintf(b, sizeof b, "%s%gx", s_rate < 0 ? "<< " : ">> ", fabs(s_rate));
         text_right(W - 4, 12, b, ACC, 0);
+    } else if (s_gps_follow && s_gps.state == SKG_FIX) {
+        snprintf(b, sizeof b, "GPS  %d sats", s_gps.sats);
+        text_right(W - 4, 12, b, BLU, 0);
+    } else if (s_gps_follow && s_gps.state == SKG_NOFIX) {
+        text_right(W - 4, 12, "GPS: no fix", BLU, 0);
     } else text_right(W - 4, 12, SET.place, BLU, 0);
     if (!s_clock_ok) text_right(W - 4, 12, "clock not set: T", 0xF9A6, 0);
     switch (s_page) {
@@ -490,7 +629,7 @@ static void draw()
                 snprintf(b, sizeof b, "%.2f, %.2f", CITIES[i].lat, CITIES[i].lon);
                 text_right(W - 8, y, b, DIM, 0);
             }
-            text(5, 131, "Enter: here    M: type coordinates", DIM, 0);
+            text(5, 131, "Enter: here   M: coordinates   G: GPS", DIM, 0);
             break;
         }
         case PG_COORDS:
@@ -505,6 +644,52 @@ static void draw()
             text(8, 60, b, 0xFFFF, 2);
             text(5, 90, "YYYY-MM-DD HH:MM   (sets the clock)", DIM, 0);
             break;
+        case PG_HERE: {
+            static const char *const C8[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+            auto g = s_gps;
+            int y = 34;
+            if (g.state == SKG_FIX) {
+                snprintf(b, sizeof b, "%.4f %c   %.4f %c", fabs(g.flat), g.flat < 0 ? 'S' : 'N', fabs(g.flon), g.flon < 0 ? 'W' : 'E');
+                text(5, y, b, 0xFFFF, 1);
+                const char *q = g.hdop < 1.5f ? "very good" : g.hdop < 3 ? "good" : g.hdop < 6 ? "fair" : "poor";
+                snprintf(b, sizeof b, "%s fix, %d of %d satellites, %s (~%.0f m)", g.fix_type == 2 ? "2D" : "3D", g.sats, g.inview, q, g.hdop * 2.5f);
+                text(5, y += 14, b, DIM, 0);
+                if (g.have_alt) snprintf(d, sizeof d, "%.0f m above sea level", g.alt); else snprintf(d, sizeof d, "height: needs a 3D fix");
+                snprintf(b, sizeof b, "%s%s", d, s_gps_follow ? "" : "   (a place picked: G)");
+                text(5, y += 12, b, DIM, 0);
+            } else {
+                text(5, y, g.state == SKG_NONE ? "No GPS heard" : "GPS: no fix yet", 0xFFFF, 1);
+                if (g.state == SKG_NONE) snprintf(b, sizeof b, "module TX to Grove G1 or G2, VCC, GND");
+                else snprintf(b, sizeof b, "%d satellites in view: under open sky, a minute", g.inview);
+                text(5, y += 14, b, DIM, 0);
+                snprintf(b, sizeof b, "showing the sky over %s", SET.place);
+                text(5, y += 12, b, DIM, 0);
+            }
+            // what's above: the constellation straight up, the darkness, the Moon
+            snprintf(b, sizeof b, "Straight up: %s", s_here.con[0] ? s_here.con : "-");
+            text(5, y += 16, b, INK, 0);
+            float sun = -90;
+            const sk_body_t *moon = nullptr;
+            for (int i = 0; i < V.nbody; i++) {
+                if (V.body[i].id == SB_SUN) sun = V.body[i].alt;
+                if (V.body[i].id == SB_MOON) moon = &V.body[i];
+            }
+            const char *dark = sun > 0 ? "day" : sun > -6 ? "civil twilight" : sun > -12 ? "nautical twilight" : sun > -18 ? "astronomical twilight" : "full dark";
+            snprintf(b, sizeof b, "Sun %+.0f\x7f: %s", sun, dark);
+            text(5, y += 12, b, DIM, 0);
+            if (moon) {
+                if (moon->alt > 0) snprintf(b, sizeof b, "Moon %.0f\x7f up in the %s, %d%% lit", moon->alt, C8[(int)((moon->az + 22.5f) / 45) % 8], moon->illum * 100 / 255);
+                else snprintf(b, sizeof b, "Moon below the horizon, %d%% lit", moon->illum * 100 / 255);
+                text(5, y += 12, b, DIM, 0);
+            }
+            if (g.have_time) {
+                snprintf(b, sizeof b, "UTC %02d:%02d:%02d  sidereal %02d:%02d  clock: %s", g.hh, g.mm, g.ss, (int)s_here.lst, (int)(fmod(s_here.lst, 1) * 60),
+                         g.clock_from_gps ? "GPS" : s_clock_ok ? "ok" : "not set");
+                text(5, y += 12, b, DIM, 0);
+            }
+            text(5, 131, "L back   P places   G use the GPS   I tonight", 0x6B4D, 0);
+            break;
+        }
         case PG_KEYS: {
             static const char *const L[] = {
                 "; . , /  look round (Fn faster)   - = zoom",
@@ -513,7 +698,7 @@ static void draw()
                 "H J  -/+ hour     D F  -/+ day     P place",
                 "C lines V con.names N star names M Milky Way",
                 "G grid E ecliptic A air B ground O deep sky",
-                "Z red night  Fn[ ] bright  I info  T clock",
+                "Z red  Fn[ ] bright  I info  T clock  L here",
             };
             for (int i = 0; i < 7; i++) text(4, 31 + i * 14, L[i], i % 2 ? DIM : INK, 0);
             snprintf(b, sizeof b, "CYD %d fps  (%d ms prepare, %d ms draw)", s_cyd_fps, s_cyd_ms[0], s_cyd_ms[1]);
@@ -582,6 +767,7 @@ static void keys(float dt)
                         if (la >= -90 && la <= 90 && lo >= -180 && lo <= 180) {
                             SET.lat = la; SET.lon = lo; snprintf(SET.place, sizeof SET.place, "%.2f, %.2f", la, lo);
                             SET.placed = 1; settings_save(); s_bodies_at = -1e18; s_info_dirty = true; s_page = PG_INFO; toast("Place set");
+                            s_gps_follow = false;
                         }
                     }
                 }
@@ -601,13 +787,24 @@ static void keys(float dt)
             const City &c = CITIES[s_city_sel];
             SET.lat = c.lat; SET.lon = c.lon; snprintf(SET.place, sizeof SET.place, "%s", c.name);
             SET.placed = 1; settings_save(); s_bodies_at = -1e18; s_info_dirty = true; s_page = PG_INFO;
+            s_gps_follow = false;
             toast(c.name);
         }
+        if (P(K_G)) { s_gps_follow = true; s_gps_moved = true; s_page = PG_INFO; toast(s_gps.fix ? "GPS place" : "the GPS's place, once it has a fix"); }
         if (P(K_M)) { s_coord_text[0] = 0; s_page = PG_COORDS; }
         if (P(K_GRAVE)) s_page = PG_INFO;
         return;
     }
     if (s_page == PG_KEYS) { if (pr) s_page = PG_INFO; return; }
+    if (s_page == PG_HERE) {
+        if (P(K_L) || P(K_GRAVE) || P(K_I)) { s_page = PG_INFO; if (P(K_I)) { s_sel_kind = SK_NONE; s_info_dirty = true; } return; }
+        if (P(K_G)) { s_gps_follow = true; s_gps_moved = true; toast(s_gps.fix ? "GPS place" : "the GPS's place, once it has a fix"); }
+        if (P(K_P)) {
+            s_page = PG_PLACE;
+            for (int i = 0; i < NCITIES; i++) if (!strcmp(CITIES[i].name, SET.place)) s_city_sel = i;
+        }
+        return;
+    }
     // looking around (held keys move smoothly; faster with Fn)
     float sp = SET.fov * (fn ? 1.6f : 0.55f) * dt;
     bool moved = false;
@@ -676,6 +873,7 @@ static void keys(float dt)
         for (int i = 0; i < NCITIES; i++) if (!strcmp(CITIES[i].name, SET.place)) s_city_sel = i;
     }
     if (P(K_Q)) s_page = PG_KEYS;
+    if (P(K_L)) s_page = PG_HERE;
     if (P(K_T)) {
         char d[24];
         time_t now = (time_t)floor(sim_now() + s_tz * 60);
@@ -716,7 +914,61 @@ static void main_task(void *)
                 if (abs(t.x - tx0) + abs(t.y - ty0) > 6) SET.flags &= ~VF_TRACK;
                 tlx = t.x; tly = t.y;
             } else if (t.state == 0) tdown = false;
+            else if (t.state == 3 && t.x > 0) {   // a pinch: the field of view by the ratio of the fingers' spread
+                SET.fov = fminf(220, fmaxf(1, SET.fov * (t.x / 1000.0f)));
+                tdown = false;
+            }
         }
+        sk_look_t lk;
+        if (xQueueReceive(s_look, &lk, 0) == pdTRUE) {   // the CYD-S3's finger has the view
+            SET.az = fmodf(lk.az + 360, 360);
+            SET.alt = fminf(90, fmaxf(-90, lk.alt));
+            SET.fov = fminf(220, fmaxf(1, lk.fov));
+            if (lk.untrack) SET.flags &= ~VF_TRACK;
+        }
+        Cmd cm;
+        while (xQueueReceive(s_cmd, &cm, 0) == pdTRUE) {
+            if (cm.cmd == SKC_FLAG && cm.arg < 16) {
+                SET.flags ^= (uint16_t)(1u << cm.arg);
+            } else if (cm.cmd == SKC_TIME) {
+                switch (cm.arg) {
+                    case SKT_NOW: to_now(); break;
+                    case SKT_PAUSE: set_rate(s_rate == 0 ? 1 : 0); break;
+                    case SKT_HOUR_BACK: jump(-3600); break;
+                    case SKT_HOUR_ON: jump(3600); break;
+                    case SKT_DAY_BACK: jump(-86400); break;
+                    case SKT_DAY_ON: jump(86400); break;
+                    case SKT_SLOWER: case SKT_FASTER: {
+                        int i = 0;
+                        while (i < 12 && RATES[i] < s_rate) i++;
+                        if (cm.arg == SKT_FASTER) i = (RATES[i] == s_rate && i < 12) ? i + 1 : i;
+                        else i = i > 0 ? i - 1 : 0;
+                        set_rate(RATES[i]);
+                        break;
+                    }
+                }
+                s_bodies_at = -1e18;
+                s_info_dirty = true;
+            } else if (cm.cmd == SKC_GOTO) select(cm.arg, cm.id, true);
+            else if (cm.cmd == SKC_UNPICK) { s_sel_kind = SK_NONE; SET.flags &= ~VF_TRACK; s_info_dirty = true; }
+            else if (cm.cmd == SKC_GPS_PLACE) { s_gps_follow = true; s_gps_moved = true; }
+        }
+        if (s_gps_moved && s_gps_follow) {   // the GPS's place
+            s_gps_moved = false;
+            portENTER_CRITICAL(&s_gps_mux);
+            bool fix = s_gps.fix;
+            double la = s_gps.lat, lo = s_gps.lon;
+            portEXIT_CRITICAL(&s_gps_mux);
+            if (fix) {
+                SET.lat = (float)la; SET.lon = (float)lo;
+                snprintf(SET.place, sizeof SET.place, "GPS %.2f, %.2f", la, lo);
+                SET.placed = 2;
+                s_bodies_at = -1e18; s_info_dirty = true;
+                if (s_page == PG_PLACE) s_page = PG_INFO;
+            }
+        }
+        if (s_bodies_stale) { s_bodies_stale = false; s_bodies_at = -1e18; }
+        if (s_info_stale) { s_info_stale = false; s_info_dirty = true; }
         Pick pk;
         while (xQueueReceive(s_pick, &pk, 0) == pdTRUE) {
             if (pk.kind == SK_NONE) { s_sel_kind = SK_NONE; s_info_dirty = true; }
@@ -730,6 +982,14 @@ static void main_task(void *)
         sky_compute(V, at, SET.lat, SET.lon, bodies);
         xSemaphoreGive(s_astro);
         if (bodies) s_bodies_at = sim;
+        if (frame % 30 == 0) {
+            xSemaphoreTake(s_astro, portMAX_DELAY);
+            double lst = fmod(Astronomy_SiderealTime(&at) + SET.lon / 15.0 + 48, 24);
+            astro_constellation_t con = Astronomy_Constellation(lst, SET.lat);
+            xSemaphoreGive(s_astro);
+            s_here.lst = lst;
+            snprintf(s_here.con, sizeof s_here.con, "%s", con.status == ASTRO_SUCCESS ? con.name : "");
+        }
         if (SET.flags & VF_TRACK) {
             float az, alt;
             if (sel_position(&az, &alt)) { SET.az = az; SET.alt = alt; }
@@ -740,6 +1000,38 @@ static void main_task(void *)
         V.sel_kind = s_sel_kind; V.sel_id = s_sel_id;
         V.bright = SET.bright;
         send(SK_VIEW, &V, sizeof V);
+        // the time and place for the CYD-S3's corner, and what's picked when it changes
+        if (frame % 15 == 0) {
+            sk_status_t st = {};
+            fmt_time(sim, st.time, sizeof st.time, false);
+            fmt_time(sim, st.date, sizeof st.date, true);
+            snprintf(st.place, sizeof st.place, "%s", SET.place);
+            portENTER_CRITICAL(&s_gps_mux);
+            st.gps = (uint8_t)s_gps.state;
+            st.sats = (uint8_t)s_gps.sats;
+            portEXIT_CRITICAL(&s_gps_mux);
+            st.gps_place = s_gps_follow;
+            st.clock_ok = s_clock_ok;
+            st.paused = s_rate == 0;
+            st.rate = (float)s_rate;
+            st.lat = SET.lat; st.lon = SET.lon;
+            send(SK_STATUS, &st, sizeof st);
+        }
+        static uint32_t sent_ver = ~0u;
+        if (s_info_ver != sent_ver || s_send_info) {
+            s_send_info = false;
+            sk_info_t in = {};
+            xSemaphoreTake(s_info_mux, portMAX_DELAY);
+            sent_ver = s_info_ver;
+            in.kind = s_info.tonight ? (uint8_t)SK_NONE : s_sel_kind;
+            in.id = s_sel_id;
+            in.tonight = s_info.tonight;
+            snprintf(in.title, sizeof in.title, "%s", s_info.title);
+            snprintf(in.sub, sizeof in.sub, "%s", s_info.sub);
+            for (int i = 0; i < 3 && i < s_info.nlines; i++) snprintf(in.line[i], sizeof in.line[i], "%s", s_info.line[i]);
+            xSemaphoreGive(s_info_mux);
+            send(SK_INFO, &in, sizeof in);
+        }
         if ((frame & 1) == 0) draw();
         if (frame == 4) esp_ota_mark_app_valid_cancel_rollback();
         // remember the view and settings now and then
@@ -776,5 +1068,6 @@ extern "C" void app_main()
     lcd::dev().startWrite();
     ESP_LOGI(TAG, "TinyDeck Sky: %.2f %.2f %s, clock %s", SET.lat, SET.lon, SET.place, s_clock_ok ? "ok" : "not set");
     xTaskCreatePinnedToCore(astro_task, "astro", 12288, nullptr, 3, nullptr, 0);
+    xTaskCreatePinnedToCore(gps_task, "gps", 6144, nullptr, 4, nullptr, 0);
     xTaskCreatePinnedToCore(main_task, "view", 16384, nullptr, 8, nullptr, 1);
 }

@@ -23,6 +23,11 @@ enum : uint8_t {
 // the touch controls and lists drawn over the map (the CYD): cards, their edge, icons, a picked row, and
 // text ramps that fade from those backgrounds, so letters on them are smooth
 enum : uint8_t { C_UI_CARD = 48, C_UI_EDGE, C_UI_ICON, C_UI_SEL, C_UI_FAINT, R_CARD = 192, R_CARDDIM = 208, R_SEL = 224 };
+// you, from the GPS: the dot, its white edge, the accuracy circle, the beam ahead while moving, a dot gone stale
+enum : uint8_t { C_ME = 53, C_ME_EDGE, C_ME_HALO, C_ME_BEAM, C_ME_STALE };
+// trails: a marker's edge and its green; the dashed line and the light under it; a trail picked (and the
+// part of it walked); a camp's marker; a warning (off the trail, the end button). R_WARN: red text on a card
+enum : uint8_t { C_MARK_EDGE = 46, C_TRAIL_MARK = 47, C_TRAIL = 58, C_TRAIL_CASE, C_TRAIL_SEL, C_TRAIL_DONE, C_CAMP, C_WARN, R_WARN = 240 };
 
 struct RGB { uint8_t r, g, b; };
 struct Ramp { uint8_t idx; RGB halo, text; };
@@ -84,10 +89,22 @@ inline void palette(uint16_t *pal, bool night)
     static const RGB UI_NIGHT[5] = {{44, 44, 48}, {70, 70, 76}, {232, 232, 238}, {66, 66, 72}, {120, 120, 128}};
     const RGB *ui = night ? UI_NIGHT : UI_DAY;
     for (int i = 0; i < 5; i++) pal[C_UI_CARD + i] = c565(ui[i].r, ui[i].g, ui[i].b);
-    static const Ramp UI_RAMPS_DAY[3] = {{R_CARD, {255, 255, 255}, {28, 28, 30}}, {R_CARDDIM, {255, 255, 255}, {128, 128, 134}}, {R_SEL, {232, 232, 236}, {0, 0, 0}}};
-    static const Ramp UI_RAMPS_NIGHT[3] = {{R_CARD, {44, 44, 48}, {242, 242, 246}}, {R_CARDDIM, {44, 44, 48}, {150, 150, 158}}, {R_SEL, {66, 66, 72}, {255, 255, 255}}};
+    static const RGB ME_DAY[5] = {{26, 115, 232}, {255, 255, 255}, {196, 218, 248}, {150, 190, 246}, {150, 150, 156}};
+    static const RGB ME_NIGHT[5] = {{78, 150, 255}, {236, 236, 242}, {30, 50, 82}, {44, 82, 140}, {110, 110, 118}};
+    const RGB *me = night ? ME_NIGHT : ME_DAY;
+    for (int i = 0; i < 5; i++) pal[C_ME + i] = c565(me[i].r, me[i].g, me[i].b);
+    static const RGB MARK_DAY[2] = {{255, 255, 255}, {52, 140, 72}}, MARK_NIGHT[2] = {{236, 236, 240}, {70, 165, 90}};
+    static const RGB TRAIL_DAY[6] = {{176, 98, 32}, {255, 252, 244}, {255, 112, 0}, {26, 115, 232}, {196, 96, 40}, {220, 50, 40}};
+    static const RGB TRAIL_NIGHT[6] = {{220, 150, 80}, {36, 34, 30}, {255, 140, 40}, {90, 160, 255}, {220, 120, 64}, {255, 90, 80}};
+    const RGB *mk = night ? MARK_NIGHT : MARK_DAY, *tr = night ? TRAIL_NIGHT : TRAIL_DAY;
+    for (int i = 0; i < 2; i++) pal[C_MARK_EDGE + i] = c565(mk[i].r, mk[i].g, mk[i].b);
+    for (int i = 0; i < 6; i++) pal[C_TRAIL + i] = c565(tr[i].r, tr[i].g, tr[i].b);
+    static const Ramp UI_RAMPS_DAY[4] = {{R_CARD, {255, 255, 255}, {28, 28, 30}}, {R_CARDDIM, {255, 255, 255}, {128, 128, 134}}, {R_SEL, {232, 232, 236}, {0, 0, 0}},
+                                         {R_WARN, {255, 255, 255}, {200, 40, 30}}};
+    static const Ramp UI_RAMPS_NIGHT[4] = {{R_CARD, {44, 44, 48}, {242, 242, 246}}, {R_CARDDIM, {44, 44, 48}, {150, 150, 158}}, {R_SEL, {66, 66, 72}, {255, 255, 255}},
+                                           {R_WARN, {44, 44, 48}, {255, 110, 100}}};
     const Ramp *ur = night ? UI_RAMPS_NIGHT : UI_RAMPS_DAY;
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < 4; k++)
         for (int s = 0; s < 16; s++) {
             float t = s / 15.0f;
             pal[ur[k].idx + s] = c565((int)(ur[k].halo.r + (ur[k].text.r - ur[k].halo.r) * t + 0.5f), (int)(ur[k].halo.g + (ur[k].text.g - ur[k].halo.g) * t + 0.5f),
@@ -110,6 +127,8 @@ inline const LineStyle &line(uint8_t cls)
 {
     using namespace mapfmt;
     static const LineStyle NONE = {C_LAND, C_LAND, {0, 0, 0, 0, 0}};
+    static const LineStyle TRAIL = {C_TRAIL, C_TRAIL_CASE, {0, 1.0f, 1.7f, 2.3f, 3.0f}};
+    if (cls == L_TRAIL) return TRAIL;
     static const LineStyle S[] = {
         /* STREAM    */ {C_RIVER, C_RIVER, {0, 0, 0.8f, 1.3f, 2.4f}},
         /* RIVER     */ {C_RIVER, C_RIVER, {1.0f, 1.4f, 2.2f, 3.4f, 6}},
@@ -173,6 +192,7 @@ inline float road_label_zoom(uint8_t cls)
         case L_MINOR: return 15.6f;
         case L_RIVER: return 13;
         case L_SERVICE: case L_PATH: return 17;
+        case L_TRAIL: return 15;
         default: return 99;
     }
 }

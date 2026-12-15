@@ -1046,11 +1046,27 @@ void update_gates()
     }
 }
 
+// a tap on the Light world that doesn't take hold of anything: a lever or a mirror flips, else a shot there
+void touch_tap(float wx, float wy)
+{
+    for (int i = 0; i < NE; i++) {
+        Ent &e = E[i];
+        if (!e.alive || (e.type != E_LEVER_L && e.type != E_MIRROR)) continue;
+        if (fabsf(e.x - wx) < 8 && fabsf(e.y - 4 - wy) < 8) {
+            if (e.type == E_MIRROR) { e.on = !e.on; sfx(SFX_LEVER, 0.8f, 1.4f); fx(FX_HIT, e.x, e.y - 4, W_LIGHT); }
+            else toggle_lever(e);
+            return;
+        }
+    }
+    if (P.world == W_LIGHT && !P.dead) shoot_at(wx, wy);
+}
+
 void touch_hand(const Input &in, float dt)
 {
     float vx0, vy0;
     cyd_view(&vx0, &vy0);
     float wx = vx0 + in.tx, wy = vy0 + in.ty;
+    if (in.tap2) touch_tap(vx0 + in.t2x, vy0 + in.t2y);
     if (in.touch_pressed) {
         // a crate within reach of the finger: pick it up
         int best = -1;
@@ -1066,20 +1082,7 @@ void touch_hand(const Input &in, float dt)
             E[best].held = true;
             grab_ox = E[best].x - wx; grab_oy = E[best].y - wy;
             sfx(SFX_GRAB);
-        } else {
-            // a light lever: flip it; anything else: shoot there (in the Light)
-            bool used = false;
-            for (int i = 0; i < NE && !used; i++) {
-                Ent &e = E[i];
-                if (!e.alive || (e.type != E_LEVER_L && e.type != E_MIRROR)) continue;
-                if (fabsf(e.x - wx) < 8 && fabsf(e.y - 4 - wy) < 8) {
-                    if (e.type == E_MIRROR) { e.on = !e.on; sfx(SFX_LEVER, 0.8f, 1.4f); fx(FX_HIT, e.x, e.y - 4, W_LIGHT); }
-                    else toggle_lever(e);
-                    used = true;
-                }
-            }
-            if (!used && P.world == W_LIGHT && !P.dead) shoot_at(wx, wy);
-        }
+        } else touch_tap(wx, wy);   // a light lever: flip it; anything else: shoot there (in the Light)
     }
     if (held_crate >= 0) {
         Ent &e = E[held_crate];
@@ -1203,7 +1206,7 @@ void step(const Input &in, float dt)
     NFX = 0;
     if (!cleared) level_time += dt;
     step_player(in, dt);
-    if (in.touch || in.touch_pressed || held_crate >= 0) touch_hand(in, dt);
+    if (in.touch || in.touch_pressed || in.tap2 || held_crate >= 0) touch_hand(in, dt);
     for (int i = 0; i < NE; i++) step_ent(i, dt);
     // compact the dead
     int k = 0;

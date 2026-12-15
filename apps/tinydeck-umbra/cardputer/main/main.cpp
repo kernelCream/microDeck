@@ -208,6 +208,7 @@ static void game_task(void *)
                 in.touch_pressed = t.down && !touch_was;
                 in.touch = t.down;
                 in.tx = t.x; in.ty = t.y;
+                in.tap2 = wire::take_tap(&in.t2x, &in.t2y);
                 touch_was = t.down;
                 game::step(in, 1 / 60.0f);
                 sound::set_world(game::player_world());

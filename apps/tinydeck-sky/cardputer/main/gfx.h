@@ -19,7 +19,7 @@ static inline uint16_t mix(uint16_t fg, uint16_t bg, int a)   // a 0..32
 void clear(uint16_t c);
 void rect(int x, int y, int w, int h, uint16_t c, int a = 32);
 void hline(int x, int y, int w, uint16_t c, int a = 32);
-// text: returns the x after it. font 0 small, 1 medium, 2 large
+// text at a baseline y: returns the x after it. font 0 small, 1 medium, 2 large
 int text(int x, int y, const char *s, uint16_t c, int font = 1);
 int text_w(const char *s, int font = 1);
 int text_right(int xr, int y, const char *s, uint16_t c, int font = 1);

@@ -1,7 +1,10 @@
 // MicroAI, the CYD: the conversation, formatted. The Cardputer sends each message as it grows (an answer
 // streams in a few words at a time); this side keeps a copy, lays it out again from the message that
 // changed, follows the end while the answer comes, and draws only the bands that changed.
-// Drag to scroll; a tap on the header goes back to the end.
+// Touch: drag to scroll (it glides on when let go); New, Again (the last question again) and Stop in the
+// header; the round button, or a tap on the header, goes back to the end.
+// -DCYD_S3: the link on IO43/44 either way round at 5 Mbaud, each frame drawn whole and sent turned, in step
+// with the panel's refresh (no tearing while the answer scrolls).
 #include "tdk_return_cyd.h"
 #include "lgfx_cyd.h"
 #include "ai_view.h"
@@ -28,6 +31,8 @@ static amd::Msg s_m[AI_MSGS_MAX];
 
 static float s_scroll, s_scroll_to;
 static bool s_follow = true, s_dragging, s_dirty = true;
+static float s_vel, s_fling;     // a drag's speed and the glide after it (px/s)
+static int s_pressed = -1;       // the button under a finger
 
 static void send(uint8_t type, const void *p, int n)
 {
@@ -129,7 +134,12 @@ static void poll_link()
         tdk_home_feed(c);
         const uint8_t *p;
         int len;
-        if (al_feed(&ps, c, &type, &p, &len)) on_frame(type, p, len);
+        if (al_feed(&ps, c, &type, &p, &len)) {
+#ifdef CYD_S3
+            s3link.heard();
+#endif
+            on_frame(type, p, len);
+        }
     }
 }
 
@@ -143,6 +153,8 @@ static cyd::View view()
     v.st = s_st;
     v.linked = s_have_state && millis() - s_heard < 3000;
     v.t = millis() / 1000.0f;
+    v.follow = s_follow;
+    v.pressed = s_pressed;
     return v;
 }
 
@@ -158,17 +170,32 @@ static void relayout()
 }
 
 // ---------------------------------------------------------------- touch
+static void to_end()
+{
+    s_follow = true;
+    s_fling = 0;
+    s_scroll_to = (float)cyd::max_scroll(view());
+    s_dirty = true;
+}
+
 static void poll_touch()
 {
     static bool down, moved;
-    static int sx, sy, ly;
-    static uint32_t t0;
+    static int sx, sy, ly, btn;
+    static uint32_t t0, lt;
     int x, y;
     bool d = touchXY(&x, &y);
-    if (d && !down) { sx = x; sy = ly = y; t0 = millis(); moved = false; }
+    uint32_t now = millis();
+    if (d && !down) {
+        sx = x; sy = ly = y; t0 = lt = now; moved = false;
+        s_vel = s_fling = 0;
+        btn = cyd::hit(view(), x, y);
+        s_pressed = btn;   // lit at once
+        s_dirty = true;
+    }
     if (d && down) {
-        if (abs(y - sy) > 8 || abs(x - sx) > 8) moved = true;
-        if (moved) {
+        if (!moved && (abs(y - sy) > 8 || abs(x - sx) > 8)) { moved = true; s_pressed = -1; s_dirty = true; }
+        if (moved && btn < 0) {
             s_dragging = true;
             s_scroll_to -= (float)(y - ly);
             float ms = (float)cyd::max_scroll(view());
@@ -176,17 +203,24 @@ static void poll_touch()
             if (s_scroll_to > ms) s_scroll_to = ms;
             s_follow = s_scroll_to >= ms - 2;
             s_scroll = s_scroll_to;
+            if (now > lt) s_vel = 0.6f * s_vel + 0.4f * (-(float)(y - ly) * 1000.0f / (float)(now - lt));
             s_dirty = true;
         }
-        ly = y;
+        ly = y, lt = now;
     }
     if (!d && down) {
-        if (!moved && millis() - t0 < 600 && sy < cyd::TOP + 6) {   // the header: back to the end
-            s_follow = true;
-            s_scroll_to = (float)cyd::max_scroll(view());
-        }
+        if (!moved && now - t0 < 600) {
+            uint8_t a = 0xFF;
+            if (btn == cyd::B_NEW) a = AD_NEW;
+            else if (btn == cyd::B_AGAIN) a = AD_AGAIN;
+            else if (btn == cyd::B_STOP) a = AD_STOP;
+            if (a != 0xFF) { send(AL_DO, &a, 1); to_end(); }
+            else if (btn == cyd::B_END || sy < cyd::TOP + 6) to_end();   // the button or the header: back to the end
+        } else if (s_dragging && now - lt < 80) s_fling = s_vel;   // let go moving: it glides on
         send(AL_TOUCHED, nullptr, 0);
         s_dragging = false;
+        s_pressed = -1;
+        s_dirty = true;
     }
     down = d;
 }
@@ -195,6 +229,19 @@ static void poll_touch()
 void setup()
 {
     setCpuFrequencyMhz(240);
+#ifdef CYD_S3
+    s3link.begin(Serial, cyds3::LINK_BAUD, 16384);   // the UART connector, the way round that worked last time
+    cyds3::begin(tft, 170);                          // the maker's panel set-up, this panel's VCOM, the right way up
+    pickDisplaySpeed();
+    cyds3::landscape(tft);
+    cyds3::measure_refresh(tft);
+    screen.begin(&tft, true);   // the whole frame, sent turned and in step with the refresh
+    gfx_frame_pusher() = [](LGFX_Device *, const void *px, int w, int h) {
+        if (w != 320 || h != 240) return false;
+        cyds3::send_turned(tft, (const uint16_t *)px, 0, h);
+        return true;
+    };
+#else
     Serial.setRxBufferSize(16384);
     Serial.begin(AL_BAUD);
     pinMode(T_CLK, OUTPUT); pinMode(T_MOSI, OUTPUT); pinMode(T_CS, OUTPUT); pinMode(T_MISO, INPUT); pinMode(T_IRQ, INPUT);
@@ -207,6 +254,7 @@ void setup()
     tft.setBrightness(170);
     pickDisplaySpeed();
     screen.begin(&tft);
+#endif
     s_lay.lines = s_lines;
     s_lay.max = sizeof s_lines / sizeof s_lines[0];
     snprintf(s_st.model, sizeof s_st.model, "MicroAI");
@@ -224,7 +272,21 @@ void loop()
     last = now;
     if (dt > 0.1f) dt = 0.1f;
     if ((!s_have_state || now - s_heard > 1500) && now - s_req_at > 600) { s_req_at = now; send(AL_REQ, nullptr, 0); }
+#ifdef CYD_S3
+    if (!s_have_state) s3link.try_other(Serial, cyds3::LINK_BAUD);   // nothing heard yet: maybe the wires are the other way round
+#endif
     relayout();
+    // the glide after a drag
+    if (s_fling != 0 && !s_dragging) {
+        float ms = (float)cyd::max_scroll(view()), before = s_scroll_to;
+        s_scroll_to += s_fling * dt;
+        if (s_scroll_to < 0) s_scroll_to = 0;
+        if (s_scroll_to > ms) s_scroll_to = ms;
+        s_follow = s_scroll_to >= ms - 2;
+        s_fling *= expf(-4.0f * dt);
+        if (fabsf(s_fling) < 30 || s_scroll_to == before) s_fling = 0;
+        s_dirty = true;
+    }
     // easing
     if (!s_dragging && fabsf(s_scroll - s_scroll_to) > 0.4f) { s_scroll = th::approach(s_scroll, s_scroll_to, 12, dt); s_dirty = true; }
     else if (!s_dragging && s_scroll != s_scroll_to) { s_scroll = s_scroll_to; s_dirty = true; }
@@ -235,6 +297,6 @@ void loop()
         cyd::View v = view();
         screen.render([&](Gfx &g) { cyd::draw(g, v); }, 0, 240, false);
     }
-    bool moving = fabsf(s_scroll - s_scroll_to) > 0.4f || s_dragging || anim;
+    bool moving = fabsf(s_scroll - s_scroll_to) > 0.4f || s_dragging || anim || s_fling != 0;
     delay(moving ? 2 : 6);
 }

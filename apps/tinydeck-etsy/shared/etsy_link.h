@@ -1,7 +1,10 @@
 // TinyDeck Etsy: the link between the two halves (Cardputer G3 -> CYD RXD, CYD TXD -> Cardputer G4).
 // The Cardputer runs the app (Etsy, Instagram, the keys, its own screen) and sends the CYD a "panel":
 // whatever deserves the big screen right now (the selected order in full, a tab's dashboard, help...).
-// The CYD lays it out at 320x240 and draws it; it only ever asks for a resend.
+// The CYD lays it out at 320x240 and draws it. For touch, the Cardputer also says what is on show
+// (ET_VIEW) and sends the list being browsed a window of rows at a time (ET_ROWS: the shipped history
+// can run to thousands); the CYD sends back keys (the Cardputer handles them as typed) and taps that
+// pick something (an order, a network, a tool, a tab).
 //
 // Frame: A5 45 | type | len LE16 | payload | CRC16-CCITT LE (over type, len, payload)
 #pragma once
@@ -18,9 +21,39 @@ enum {
     ET_END = 0x12,      // u16 rev: the panel is complete
     ET_SCROLL = 0x13,   // u16 rev, u16 position in thousandths (0xFFFF: not driven, the CYD scrolls by touch)
     ET_STATUS = 0x14,   // EtStatus
+    ET_VIEW = 0x15,     // EtView: what is on show
+    ET_ROWS = 0x16,     // u8 kind, u16 total, u16 start, u8 n, u8 first (a new window starts here), then n rows:
+                        //   u8 colour, u8 flags, a \0 b \0 c \0 d \0 (a window takes several frames)
     // CYD -> Cardputer
     ET_REQ = 0x40,      // send everything again (sent on start, and when a panel came incomplete)
+    ET_KEY = 0x41,      // u8: a key, as if typed (a printable character, or KC_*; 0: only touched, wake up)
+    ET_OPEN = 0x42,     // u8 tab, u16 index: open that order (Payouts: pick that payout)
+    ET_WANT = 0x43,     // u8 kind, u16 start: the rows from there (the CYD scrolled past its window)
+    ET_PICK = 0x44,     // u8 PK_*, u16 index: a Wi-Fi network
 };
+
+enum { KC_TOUCHED = 0, KC_BACK = 8, KC_TAB = 9, KC_ENTER = 13, KC_ESC = 27 };
+enum { PK_WIFI = 1 };
+#define ET_WIN 40   // rows in a window the Cardputer sends
+
+// what ET_ROWS lists
+enum { RK_TOSHIP = 0, RK_SHIPPED = 1, RK_PAYOUTS = 2, RK_WIFI = 10, RK_TOOLS = 11, RK_NONE = 0xFF };
+// row flags (the Cardputer's ShipFlags): badges and item colours
+enum { RF_GIFT = 1, RF_MSG = 2, RF_PERS = 4, RF_BLACK = 16, RF_PURPLE = 32 };
+
+// the Cardputer's screens, in its order
+enum { EV_SPLASH, EV_LIST, EV_DETAIL, EV_DOC, EV_WIFI_SCAN, EV_WIFI_PASS, EV_SETUP, EV_TOOLS, EV_TOOL };
+enum { EVF_LOADED = 1, EVF_CAN_BACK = 2, EVF_SCANNING = 4 };
+typedef struct {
+    uint8_t screen;     // EV_*
+    uint8_t tab;        // TAB_* (0 to ship .. 4 Instagram)
+    uint16_t sel;       // the pick in the list on show (the tab's, the network, the tool)
+    uint16_t count;     // rows in that list
+    uint16_t total;     // what the tab counts (to ship: every open order, even past the ones loaded)
+    uint16_t detail;    // the order open (EV_DETAIL), in its tab's list
+    uint8_t flags;      // EVF_*
+    uint8_t pad;
+} EtView;
 
 // paragraph styles: the CYD wraps them to its own width
 enum {

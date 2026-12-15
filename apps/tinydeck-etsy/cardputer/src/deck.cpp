@@ -2,6 +2,8 @@
 // whatever deserves the big screen: the selected order in full (address, items, notes, tracking,
 // payment), a tab's dashboard, the open document, the tools. Panels are rebuilt when the selection
 // settles, and every 1.5 s in case the data moved; only a panel that differs is sent.
+// For touch, the CYD also gets what is on show (ET_VIEW) and the list being browsed, a window of rows
+// around the pick (or where the CYD asks); its taps come back as keys and picks (nextTouch).
 #include "deck.h"
 #include <M5Cardputer.h>
 #include <WiFi.h>
@@ -590,6 +592,187 @@ static void sendStatus(bool force) {
     send(ET_STATUS, &s, sizeof s);
 }
 
+// ---------------------------------------------------------------- what is on show (for the CYD's pages)
+static void sendView(bool force) {
+    EtView v;
+    memset(&v, 0, sizeof v);
+    v.screen = (uint8_t)app.screen;   // the same order as EV_*
+    v.tab = app.tab;
+    switch (app.screen) {
+        case Screen::List:
+        case Screen::Detail: v.sel = app.sel[app.tab]; v.count = app.listSize(app.tab); break;
+        case Screen::WifiScan: v.sel = app.wifiSel; v.count = app.scanning ? 0 : app.nets.size(); break;
+        case Screen::Tools:
+        case Screen::Tool: v.sel = tools::selected(); v.count = tools::count(); break;
+        default: break;
+    }
+    v.total = app.tab == TAB_TOSHIP ? max(app.listSize(TAB_TOSHIP), app.toShipTotal) : app.listSize(app.tab);
+    v.detail = app.detailIdx;
+    v.flags = (app.loaded[app.tab] ? EVF_LOADED : 0) | (cfg.hasWifi() ? EVF_CAN_BACK : 0) | (app.scanning ? EVF_SCANNING : 0);
+    static EtView last;
+    static uint32_t at = 0;
+    if (!force && !memcmp(&v, &last, sizeof v) && millis() - at < 3000) return;
+    last = v;
+    at = millis();
+    send(ET_VIEW, &v, sizeof v);
+}
+
+// ---------------------------------------------------------------- the list being browsed, a window at a time
+static uint8_t rowsKind() {
+    if (app.screen == Screen::List && app.tab <= TAB_PAYOUTS) return app.tab;   // RK_TOSHIP .. RK_PAYOUTS
+    if (app.screen == Screen::WifiScan) return RK_WIFI;
+    if (app.screen == Screen::Tools) return RK_TOOLS;
+    return RK_NONE;
+}
+
+static int rowsTotal(uint8_t k) {
+    if (k <= RK_PAYOUTS) return app.listSize(k);
+    if (k == RK_WIFI) return app.scanning ? 0 : app.nets.size();
+    return tools::count();
+}
+
+struct RowOut {
+    uint8_t color = EC_DIM, flags = 0;
+    String a, b, c, d;
+};
+
+static void rowFor(uint8_t k, int i, RowOut& r) {
+    switch (k) {
+        case RK_TOSHIP: {
+            const Order& o = app.toShip[i];
+            r.flags = (o.isGift ? RF_GIFT : 0) | (o.buyerMsg.length() ? RF_MSG : 0) | (o.hasPersonalization() ? RF_PERS : 0) |
+                      (o.colorFlags() & (RF_BLACK | RF_PURPLE));
+            int urg;
+            r.d = shipByLabel(o.shipBy, urg);
+            r.color = urg == 3 ? EC_BAD : urg >= 1 ? EC_WARN : EC_DIM;
+            r.a = o.buyer;
+            r.b = o.total;
+            r.c = ui::itemsSummary(o.itemCount(), o.items.empty() ? "" : ui::firstLine(o.items[0].title));
+            break;
+        }
+        case RK_SHIPPED: {
+            ShipRow row;
+            if (!app.shipped.get(i, row)) return;
+            r.flags = row.flags & (RF_GIFT | RF_MSG | RF_PERS | RF_BLACK | RF_PURPLE);
+            r.a = row.buyer;
+            r.b = row.total;
+            r.c = ui::itemsSummary(row.items, row.item);
+            r.d = ui::shipStateShort(row);
+            r.color = row.state == SS_SHIPPED || row.state == SS_UNKNOWN ? EC_DIM : ec(ui::shipStateColor(row.state));
+            break;
+        }
+        case RK_PAYOUTS: {
+            Payout p;
+            if (!app.payouts.get(app.payouts.size() - 1 - i, p)) return;   // newest first, as the Cardputer lists them
+            time_t t = p.created;
+            struct tm tm;
+            localtime_r(&t, &tm);
+            char date[24];
+            strftime(date, sizeof date, "%a %b %d %Y", &tm);
+            int64_t a = p.amount < 0 ? -(int64_t)p.amount : p.amount;
+            r.a = date;
+            r.b = (p.returned ? "returned " : "") + fmtMinor(a, p.cur);
+            r.color = p.returned ? EC_BAD : EC_GOOD;
+            break;
+        }
+        case RK_WIFI: {
+            const WifiNet& n = app.nets[i];
+            r.a = n.ssid;
+            r.b = String(n.rssi) + " dBm";
+            r.c = n.open ? "Open network" : "";
+            r.color = EC_DIM;
+            break;
+        }
+        default: r.a = tools::name(i); r.color = EC_TEXT; break;
+    }
+}
+
+static uint8_t rk = RK_NONE;           // the list the CYD has
+static int wStart = 0;                 // and the window of it
+static int wantStart = -1;             // the CYD asked for the rows from here
+static uint32_t rowsHash = 0, rowsAt = 0;
+
+static void sendRows(bool force) {
+    uint8_t k = rowsKind();
+    if (k == RK_NONE) { rk = RK_NONE; return; }
+    int total = rowsTotal(k);
+    int sel = k <= RK_PAYOUTS ? app.sel[k] : k == RK_WIFI ? app.wifiSel : tools::selected();
+    int ws = wStart;
+    if (k != rk) ws = max(0, sel - 8), force = true;
+    if (wantStart >= 0) ws = wantStart, wantStart = -1, force = true;
+    else if (sel < ws || sel >= ws + ET_WIN) ws = max(0, sel - 8), force = true;
+    ws = max(0, min(ws, total - ET_WIN));
+    uint32_t now = millis();
+    // the rows themselves are read (the shipped ones from the card) only when something may have moved
+    static int lastTotal = -1;
+    static time_t lastSync = 0;
+    if (!force && total == lastTotal && app.lastSync == lastSync && now - rowsAt < 8000) return;
+    lastTotal = total;
+    lastSync = app.lastSync;
+    rowsAt = now;
+    std::vector<RowOut> rows;
+    for (int i = ws; i < total && i < ws + ET_WIN; i++) {
+        rows.emplace_back();
+        rowFor(k, i, rows.back());
+    }
+    uint32_t h = esp_rom_crc32_le(k, (const uint8_t*)&total, sizeof total);
+    h = esp_rom_crc32_le(h, (const uint8_t*)&ws, sizeof ws);
+    for (auto& r : rows) {
+        uint8_t m[2] = {r.color, r.flags};
+        h = esp_rom_crc32_le(h, m, 2);
+        for (const String* s : {&r.a, &r.b, &r.c, &r.d}) h = esp_rom_crc32_le(h, (const uint8_t*)s->c_str(), s->length() + 1);
+    }
+    if (!force && h == rowsHash) return;
+    rk = k;
+    wStart = ws;
+    rowsHash = h;
+    // a few rows a frame
+    static uint8_t b[ET_MAX];
+    size_t i = 0;
+    bool first = true;
+    do {
+        int n = 0, len = 7;
+        b[0] = k, b[1] = (uint8_t)total, b[2] = (uint8_t)(total >> 8);
+        b[3] = (uint8_t)(ws + i), b[4] = (uint8_t)((ws + i) >> 8);
+        while (i < rows.size()) {
+            const RowOut& r = rows[i];
+            String s[4] = {asc(r.a), asc(r.b), asc(r.c), asc(r.d)};
+            int caps[4] = {40, 24, 60, 32}, need = 2;
+            for (int q = 0; q < 4; q++) need += min((int)s[q].length(), caps[q]) + 1;
+            if (len + need > ET_MAX) break;
+            b[len++] = r.color;
+            b[len++] = r.flags;
+            for (int q = 0; q < 4; q++) {
+                int m = min((int)s[q].length(), caps[q]);
+                memcpy(b + len, s[q].c_str(), m);
+                len += m;
+                b[len++] = 0;
+            }
+            n++, i++;
+        }
+        b[5] = (uint8_t)n;
+        b[6] = first;
+        send(ET_ROWS, b, len);
+        first = false;
+    } while (i < rows.size());
+}
+
+// ---------------------------------------------------------------- the CYD's touches, for the loop
+static Touch queue[8];
+static int qHead = 0, qTail = 0;
+static void pushTouch(const Touch& t) {
+    int next = (qTail + 1) % 8;
+    if (next == qHead) return;   // full: a tap too many
+    queue[qTail] = t;
+    qTail = next;
+}
+bool nextTouch(Touch& t) {
+    if (qHead == qTail) return false;
+    t = queue[qHead];
+    qHead = (qHead + 1) % 8;
+    return true;
+}
+
 // ---------------------------------------------------------------- the loop's side
 void begin() {
     Link.setRxBufferSize(512);
@@ -607,7 +790,15 @@ void poll() {
         uint8_t type;
         const uint8_t* p;
         int len;
-        if (et_feed(&ps, (uint8_t)Link.read(), &type, &p, &len) && type == ET_REQ) forced = true;
+        if (!et_feed(&ps, (uint8_t)Link.read(), &type, &p, &len)) continue;
+        uint16_t b = len >= 3 ? (uint16_t)(p[1] | p[2] << 8) : 0;
+        switch (type) {
+            case ET_REQ: forced = true; break;
+            case ET_KEY: if (len >= 1) pushTouch({T_KEY, p[0], 0}); break;
+            case ET_OPEN: if (len >= 3) pushTouch({T_OPEN, p[0], b}); break;
+            case ET_PICK: if (len >= 3) pushTouch({T_PICK, p[0], b}); break;
+            case ET_WANT: if (len >= 3 && p[0] == rk) wantStart = b; break;
+        }
     }
 }
 
@@ -644,7 +835,9 @@ void update(bool dimmed) {
             sendPanel(o);
             sendScroll(true);
         }
-    }
+        sendRows(forced);
+    } else if (wantStart >= 0) sendRows(true);   // the CYD scrolled past its rows
+    sendView(forced);
     sendScroll(forced);
     sendStatus(forced);
     forced = false;

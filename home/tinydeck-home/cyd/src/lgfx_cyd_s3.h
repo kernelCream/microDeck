@@ -78,6 +78,20 @@ static void touch_begin()
     s3_rot180 = prefs.getBool("flip", false);   // ("rot180", the first build's, meant the other way: left behind)
     prefs.end();
 }
+// The landscape rotation, with the panel refreshing its rows in their own order. LovyanGFX's MADCTL for
+// rotation 3 (0xB8: MV MY ML, BGR) sets ML, which turns the refresh the other way; frames go in the panel's
+// row order with ML clear (main.cpp, sendTurned), and flipping ML twice a frame made the moving parts
+// flicker like the backlight (rows refreshed twice, or missed). So ML stays clear: 0xA8 (rotation 3) and
+// 0x6C (rotation 1, LovyanGFX's own) differ from 0x08 (portrait, for the frames) only in how pixels are
+// addressed.
+static void s3_rotate()
+{
+    tft.setRotation(CYD_ROTATION);   // (LovyanGFX's own state: the size, the touch's mapping)
+    tft.startWrite();
+    tft.writeCommand(0x36);
+    tft.writeData(s3_rot180 ? 0x6C : 0xA8);
+    tft.endWrite();
+}
 static void frameIdle();   // main.cpp: the frame being sent finishes first
 static void s3_set_rot180(bool on)
 {
@@ -86,7 +100,7 @@ static void s3_set_rot180(bool on)
     prefs.putBool("flip", on);
     prefs.end();
     frameIdle();
-    tft.setRotation(CYD_ROTATION);
+    s3_rotate();
 }
 // one finger, in screen coordinates (the panel's rotation applied)
 static bool touchXY(int *x, int *y)

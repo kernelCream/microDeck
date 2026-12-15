@@ -1,6 +1,12 @@
-// TinyDeck Etsy, the CYD's picture: a status line, a fixed header (title, a figure on the right, a
-// line under it) and a body that scrolls under it. Laid out once per panel, then drawn a band at a
-// time (only the rows a band covers are touched). Compiles for the CYD and for the PC preview.
+// TinyDeck Etsy, the CYD's picture, all to touch. A bar along the top (back, where you are, the time; on
+// the tabs, the menu), and under it the page for what the Cardputer has on show:
+//   the tabs      To ship / Shipped / Payouts as lists to tap, Account / Instagram as their dashboards,
+//                 the tab bar along the bottom
+//   an order      the order in full (the panel), previous / next in the bar
+//   a document    help, info, totals...; the tools as a grid; Wi-Fi networks to tap; buttons for setup
+// A panel (title, a figure on the right, a line under it, and a body that scrolls) is laid out once and
+// then drawn a band at a time. Where every control sits is said once (box), for the drawing and for the
+// finger alike. Compiles for the CYD and for the PC preview.
 #pragma once
 #include <LovyanGFX.hpp>
 #include <string>
@@ -13,14 +19,20 @@ namespace etv {
 
 constexpr int W = 320, H = 240;
 constexpr int MX = 12;            // side margins
-constexpr int STATUS_H = 20;
-constexpr int BODY_Y = 76;        // the body scrolls from here down
-constexpr int BODY_H = H - BODY_Y;
+constexpr int TOP = 34;           // the bar along the top
+constexpr int TABS = 38;          // the tab bar along the bottom (the tabs page)
+constexpr int HEAD_H = 50;        // a panel's header: title and figure, the line under it
+constexpr int ROW_H = 46;         // a row in a list
+constexpr int PAY_SUM_H = 30;     // the payouts' total, above their list
+constexpr int BTN_H = 40;         // the buttons along the bottom (setup, Wi-Fi password, a tool)
+constexpr int WIN = 48;           // rows of a list kept here (the Cardputer sends a window of them)
+constexpr int TAB_COUNT = 5;
 
 constexpr uint16_t c565(uint8_t r, uint8_t g, uint8_t b) { return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)); }
 // the deck's dark appearance (TinyDeck Home's theme): true black, grey layers, system colours
 constexpr uint16_t BG = c565(0, 0, 0);
 constexpr uint16_t CARD = c565(28, 28, 30);
+constexpr uint16_t CARD2 = c565(44, 44, 46);
 constexpr uint16_t LINE = c565(44, 44, 46);
 constexpr uint16_t COLORS[EC_COUNT] = {
     c565(255, 255, 255),   // text
@@ -31,7 +43,7 @@ constexpr uint16_t COLORS[EC_COUNT] = {
     c565(255, 69, 58),     // bad
     c565(10, 132, 255),    // info
     c565(191, 90, 242),    // purple
-    c565(242, 101, 34),    // the app's own colour (Etsy orange), kept for the name
+    c565(242, 101, 34),    // the app's own colour (Etsy orange): the name, and the tab on show
 };
 inline uint16_t col(int c) { return COLORS[c >= 0 && c < EC_COUNT ? c : 0]; }
 
@@ -50,7 +62,7 @@ struct Panel {
 };
 struct Status { bool have = false; EtStatus s{}; };
 
-// one laid-out row of the body
+// one laid-out row of a panel's body
 struct Row {
     int y, h;                    // in the body (before scrolling)
     const lgfx::IFont *font;
@@ -97,6 +109,54 @@ inline std::string fit(lgfx::LGFXBase &g, const std::string &s, int maxW)
     return t + "...";
 }
 
+// ---------------------------------------------------------------- a band of the screen to draw into
+struct G {
+    LGFX_Sprite &s;
+    int y0;   // the band's first row on the screen
+    bool rows(int y, int h) const { return y < y0 + s.height() && y + h > y0; }
+    void fill(int x, int y, int w, int h, uint16_t c) { if (rows(y, h)) s.fillRect(x, y - y0, w, h, c); }
+    void round(int x, int y, int w, int h, int r, uint16_t c) { if (rows(y, h)) s.fillSmoothRoundRect(x, y - y0, w, h, r, c); }
+    void hline(int x, int y, int w, uint16_t c) { if (rows(y, 1)) s.drawFastHLine(x, y - y0, w, c); }
+    void circle(int x, int y, int r, uint16_t c) { if (rows(y - r - 1, 2 * r + 3)) s.fillSmoothCircle(x, y - y0, r, c); }
+    void wline(int x0, int y0_, int x1, int y1, float w, uint16_t c)
+    {
+        int t = std::min(y0_, y1) - 3, b = std::max(y0_, y1) + 3;
+        if (rows(t, b - t)) s.drawWideLine(x0, y0_ - y0, x1, y1 - y0, w, c);
+    }
+    // text with a datum (middle_left, middle_right, middle_center, ...) at y
+    void text(const std::string &t, int x, int y, const lgfx::IFont *f, uint16_t c, lgfx::textdatum_t d = lgfx::middle_left)
+    {
+        if (t.empty() || !rows(y - 20, 40)) return;
+        s.setFont(f);
+        s.setTextDatum(d);
+        s.setTextColor(c);
+        s.drawString(t.c_str(), x, y - y0);
+    }
+    int width(const std::string &t, const lgfx::IFont *f) { s.setFont(f); return s.textWidth(t.c_str()); }
+    std::string fitTo(const std::string &t, const lgfx::IFont *f, int w) { s.setFont(f); return fit(s, t, w); }
+};
+
+// dims rows [ya, yb) of the band to k (0..1): behind the menu
+inline void dim(G &g, int ya, int yb, float k)
+{
+    uint16_t *buf = (uint16_t *)g.s.getBuffer();
+    if (!buf) return;
+    int w = g.s.width(), h = g.s.height(), m = (int)(k * 256);
+    for (int y = ya; y < yb; y++) {
+        int r = y - g.y0;
+        if (r < 0 || r >= h) continue;
+        uint16_t *p = buf + r * w;
+        for (int x = 0; x < w; x++) {
+            uint16_t v = (uint16_t)((p[x] >> 8) | (p[x] << 8));
+            if (!v) continue;
+            int rr = ((v >> 11) * m) >> 8, gg = (((v >> 5) & 63) * m) >> 8, bb = ((v & 31) * m) >> 8;
+            v = (uint16_t)(rr << 11 | gg << 5 | bb);
+            p[x] = (uint16_t)((v >> 8) | (v << 8));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- a panel
 class View {
 public:
     Panel panel;
@@ -104,7 +164,7 @@ public:
     int contentH = 0;
     bool have = false;
 
-    int maxScroll() const { return std::max(0, contentH - BODY_H + 8); }
+    int maxScroll(int bodyH) const { return std::max(0, contentH - bodyH + 8); }
 
     void layout(lgfx::LGFXBase &g)
     {
@@ -130,9 +190,17 @@ public:
                     int vw = g.textWidth(v.c_str());
                     g.setFont(fBody());
                     int kw = g.textWidth(k.c_str());
-                    if (kw + vw + 12 <= maxW) {
+                    if (kw >= 16 && kw + vw + 12 <= maxW) {
                         rows.push_back({y, 19, fBody(), EC_DIM, x, k, v, p.color, fBold()});
                         y += 19;
+                    } else if (kw < 30) {   // a one-character label (a step's number, a key): the value hangs beside it
+                        std::vector<std::string> ls;
+                        wrap(g, v, maxW - 28, ls);
+                        for (size_t i = 0; i < ls.size(); i++) {
+                            rows.push_back({y, 18, fBody(), i ? p.color : EC_DIM, i ? x + 28 : x, i ? ls[i] : k, "", 0, nullptr});
+                            if (!i) rows.push_back({y, 18, fBody(), p.color, x + 28, ls[0], "", 0, nullptr});
+                            y += 18;
+                        }
                     } else {   // too long for one row: the label, then the value under it
                         rows.push_back({y, 17, fBody(), EC_DIM, x, fit(g, k, maxW), "", 0, nullptr});
                         y += 17;
@@ -168,106 +236,463 @@ public:
         contentH = y + 4;
     }
 
-    // Draws the screen rows [y0, y0 + spr.height()) into spr, the body scrolled by `scroll` pixels.
-    void drawBand(LGFX_Sprite &spr, int y0, const Status &st, int scroll) const
+    // the header (title, the figure on the right, the line under) at y; hint: "Details >" at its right
+    void drawHeader(G &g, int y, const char *hint = nullptr) const
     {
-        int bh = spr.height();
-        spr.fillScreen(BG);
-        spr.setTextWrap(false);
-        auto inBand = [&](int top, int h) { return top < y0 + bh && top + h > y0; };
-        // the status line
-        if (inBand(0, STATUS_H) && st.have) {
-            spr.setFont(fBody());
-            spr.setTextDatum(lgfx::middle_left);
-            spr.setTextColor(col(EC_DIM));
-            int cy = 10 - y0;
-            int x = W - MX;
-            spr.setTextDatum(lgfx::middle_right);
-            if (st.s.battery <= 100) {
-                char b[8];
-                snprintf(b, sizeof b, "%d%%", st.s.battery);
-                spr.setTextColor(col(st.s.battery <= 15 ? EC_BAD : EC_DIM));
-                spr.drawString(b, x, cy);
-                x -= spr.textWidth(b) + 10;
-            }
-            if (st.s.flags & EF_TIME) {
-                char c[8];
-                snprintf(c, sizeof c, "%d:%02d", st.s.hour, st.s.minute);
-                spr.setTextColor(col(EC_TEXT));
-                spr.drawString(c, x, cy);
-                x -= spr.textWidth(c) + 10;
-            }
-            const char *state = (st.s.flags & EF_SYNCING) ? "Syncing" : (st.s.flags & EF_OFFLINE) ? "Offline" : (st.s.flags & EF_ERROR) ? "Sync error" : nullptr;
-            if (state) {
-                spr.setTextColor(col((st.s.flags & EF_SYNCING) ? EC_DIM : EC_BAD));
-                spr.drawString(state, x, cy);
-                x -= spr.textWidth(state) + 10;
-            }
-            spr.setTextDatum(lgfx::middle_left);
-            spr.setTextColor(col(EC_DIM));
-            spr.drawString(fit(spr, st.s.where, x - MX - 4).c_str(), MX, cy);
+        if (!g.rows(y, HEAD_H)) return;
+        int ty = y + 14, rw = 0;
+        if (!panel.right.empty()) {
+            g.text(panel.right, W - MX, ty, fTitle(), col(panel.rightColor), lgfx::middle_right);
+            rw = g.width(panel.right, fTitle()) + 12;
         }
-        if (!have) {   // nothing from the Cardputer yet
-            if (inBand(80, 90)) {
-                spr.setTextDatum(lgfx::middle_center);
-                spr.setFont(fTitle());
-                spr.setTextColor(col(EC_ACCENT));
-                spr.drawString("Etsy", W / 2, 110 - y0);
-                spr.setFont(fBody());
-                spr.setTextColor(col(EC_DIM));
-                spr.drawString("Waiting for the Cardputer...", W / 2, 140 - y0);
-            }
-            return;
+        g.text(g.fitTo(panel.title, fTitle(), W - 2 * MX - rw), MX, ty, fTitle(), col(EC_TEXT));
+        int hw = 0;
+        if (hint) {
+            g.text(hint, W - MX, y + 36, fBody(), col(EC_DIM), lgfx::middle_right);
+            hw = g.width(hint, fBody()) + 12;
         }
-        // the header: title with its figure on the right, the line under it
-        if (inBand(STATUS_H, BODY_Y - STATUS_H)) {
-            int ty = 37 - y0;
-            int rw = 0;
-            spr.setFont(fTitle());
-            if (!panel.right.empty()) {
-                spr.setTextDatum(lgfx::middle_right);
-                spr.setTextColor(col(panel.rightColor));
-                spr.drawString(panel.right.c_str(), W - MX, ty);
-                rw = spr.textWidth(panel.right.c_str()) + 12;
-            }
-            spr.setTextDatum(lgfx::middle_left);
-            spr.setTextColor(col(EC_TEXT));
-            spr.drawString(fit(spr, panel.title, W - 2 * MX - rw).c_str(), MX, ty);
-            if (!panel.sub.empty()) {
-                spr.setFont(fBody());
-                spr.setTextColor(col(EC_DIM));
-                spr.drawString(fit(spr, panel.sub, W - 2 * MX).c_str(), MX, 60 - y0);
-            }
-            spr.drawFastHLine(MX, BODY_Y - 4 - y0, W - 2 * MX, LINE);
-        }
-        // the body, clipped to its own area
-        int clipTop = std::max(0, BODY_Y - y0);
-        if (clipTop >= bh) return;
-        spr.setClipRect(0, clipTop, W, bh - clipTop);
+        if (!panel.sub.empty()) g.text(g.fitTo(panel.sub, fBody(), W - 2 * MX - hw), MX, y + 36, fBody(), col(EC_DIM));
+        g.hline(MX, y + HEAD_H - 2, W - 2 * MX, LINE);
+    }
+
+    // the body between top and bottom, scrolled by `scroll` pixels
+    void drawBody(G &g, int top, int bottom, int scroll) const
+    {
+        int bh = g.s.height();
+        int clipTop = std::max(0, top - g.y0), clipBot = std::min(bh, bottom - g.y0);
+        if (clipTop >= clipBot) return;
+        g.s.setClipRect(0, clipTop, W, clipBot - clipTop);
         for (const Row &r : rows) {
-            int top = BODY_Y + r.y - scroll;
-            if (!inBand(top, r.h)) continue;
-            int cy = top + r.h / 2 - y0;
-            spr.setFont(r.font);
-            spr.setTextDatum(lgfx::middle_left);
-            spr.setTextColor(col(r.color));
-            spr.drawString(r.text.c_str(), r.x, cy);
-            if (!r.right.empty()) {
-                spr.setFont(r.rfont);
-                spr.setTextDatum(lgfx::middle_right);
-                spr.setTextColor(col(r.rcolor));
-                spr.drawString(r.right.c_str(), W - MX, cy);
-            }
+            int rt = top + r.y - scroll;
+            if (!g.rows(rt, r.h) || rt >= bottom || rt + r.h <= top) continue;
+            int cy = rt + r.h / 2;
+            g.text(r.text, r.x, cy, r.font, col(r.color));
+            if (!r.right.empty()) g.text(r.right, W - MX, cy, r.rfont, col(r.rcolor), lgfx::middle_right);
         }
         // where the body is, when it doesn't all fit
-        int ms = maxScroll();
+        int bodyH = bottom - top, ms = maxScroll(bodyH);
         if (ms > 0) {
-            int th = std::max(16, BODY_H * BODY_H / (contentH + 8));
-            int tY = BODY_Y + (BODY_H - th) * std::min(scroll, ms) / ms;
-            if (inBand(tY, th)) spr.fillRect(W - 4, tY - y0, 2, th, LINE);
+            int th = std::max(16, bodyH * bodyH / (contentH + 8));
+            int tY = top + (bodyH - th) * std::min(scroll, ms) / ms;
+            g.fill(W - 4, tY, 2, th, LINE);
         }
-        spr.clearClipRect();
+        g.s.clearClipRect();
     }
 };
+
+// ---------------------------------------------------------------- a list (a window of it)
+struct ListRow {
+    bool have = false;
+    uint8_t color = EC_DIM, flags = 0;
+    std::string a, b, c, d;   // orders: buyer, total, items, status; payouts: date, amount; Wi-Fi: name, signal, open
+};
+struct List {
+    uint8_t kind = RK_NONE;
+    int total = 0, start = 0;   // the window: rows [start, start + WIN)
+    ListRow rows[WIN];
+    const ListRow *at(int i) const { return i >= start && i < start + WIN && rows[i - start].have ? &rows[i - start] : nullptr; }
+    void clear(uint8_t k, int t, int s)
+    {
+        kind = k, total = t, start = s;
+        for (auto &r : rows) r = ListRow();
+    }
+};
+
+// ---------------------------------------------------------------- the pages, and what can be tapped
+enum Page : uint8_t { P_SPLASH, P_TABS, P_DETAIL, P_DOC, P_WIFI, P_PASS, P_SETUP, P_TOOLS, P_TOOL };
+enum Ctl : int {
+    C_NONE = -1, C_BACK, C_MENU, C_PREV, C_NEXT, C_HEAD, C_RESCAN,
+    C_TAB0, C_BTN0 = C_TAB0 + TAB_COUNT, C_MENU0 = C_BTN0 + 3, C_COUNT = C_MENU0 + 8
+};
+// the menu's items: a key each (the last closes it)
+static const char *const MENU_NAMES[8] = {"Sync now", "Refresh", "Tools", "Wi-Fi", "Info", "Help", "Brightness", "Close"};
+static const char MENU_KEYS[8] = {'r', 'f', 't', 'w', 'i', 'h', 'b', 0};
+static const char *const TAB_NAMES[TAB_COUNT] = {"To ship", "Shipped", "Payouts", "Account", "Instagram"};
+static const char *const TAB_SHORT[TAB_COUNT] = {"To ship", "Shipped", "Payouts", "Account", "Insta"};   // the tab bar's
+constexpr int MENU_X = 12, MENU_Y = 52, MENU_CW = 74, MENU_CH = 64;
+
+inline uint8_t pageOf(const EtView &v)
+{
+    switch (v.screen) {
+        case EV_LIST: return P_TABS;
+        case EV_DETAIL: return P_DETAIL;
+        case EV_DOC: return P_DOC;
+        case EV_WIFI_SCAN: return P_WIFI;
+        case EV_WIFI_PASS: return P_PASS;
+        case EV_SETUP: return P_SETUP;
+        case EV_TOOLS: return P_TOOLS;
+        case EV_TOOL: return P_TOOL;
+        default: return P_SPLASH;
+    }
+}
+
+struct Box { int x, y, w, h; };
+
+// everything the picture depends on
+struct Ui {
+    bool linked = false;       // the Cardputer heard from lately
+    bool haveView = false;
+    EtView v{};
+    Status st;
+    const View *panel = nullptr;
+    const List *list = nullptr;
+    float scroll = 0;          // the panel's body
+    float lscroll = 0;         // the list
+    int pressed = C_NONE;      // the control under a finger
+    int pressedRow = -1;       // the row under a finger (or tapped, until the Cardputer answers)
+    bool menu = false;         // the menu open over the page
+    uint8_t page() const { return haveView ? pageOf(v) : P_SPLASH; }
+    bool listTab() const { return page() == P_TABS && v.tab <= RK_PAYOUTS; }
+};
+
+inline bool hasBack(const Ui &u)
+{
+    switch (u.page()) {
+        case P_DETAIL: case P_DOC: case P_PASS: case P_TOOLS: case P_TOOL: return true;
+        case P_WIFI: return u.v.flags & EVF_CAN_BACK;
+        default: return false;
+    }
+}
+
+inline int buttonCount(const Ui &u) { uint8_t p = u.page(); return p == P_SETUP ? 3 : p == P_PASS ? 2 : p == P_TOOL ? 1 : 0; }
+inline const char *buttonName(const Ui &u, int i)
+{
+    switch (u.page()) {
+        case P_SETUP: { static const char *const n[3] = {"Wi-Fi", "Tools", "Info"}; return n[i]; }
+        case P_PASS: return i == 0 ? "Connect" : "Networks";
+        case P_TOOL: return "Close the tool";
+        default: return "";
+    }
+}
+
+// the panel's area on this page: its header's top (-1: no header) and the body's bottom
+inline void panelArea(const Ui &u, int *head, int *bottom)
+{
+    uint8_t p = u.page();
+    *head = TOP;
+    *bottom = p == P_TABS ? H - TABS : buttonCount(u) ? H - BTN_H - 12 : H;
+}
+inline int bodyHeight(const Ui &u) { int hd, b; panelArea(u, &hd, &b); return b - (hd + HEAD_H); }
+
+// the list's rows: their top on the screen (before scrolling) and the bottom they scroll above
+inline int listTop(const Ui &u) { return u.page() == P_TABS && u.v.tab == RK_PAYOUTS ? TOP + PAY_SUM_H : TOP; }
+inline int listBottom(const Ui &u) { return u.page() == P_TABS ? H - TABS : H; }
+inline int listMaxScroll(const Ui &u, int count) { return std::max(0, count * ROW_H + 6 - (listBottom(u) - listTop(u))); }
+
+inline bool box(const Ui &u, int c, Box *b)
+{
+    if (u.menu) {
+        if (c < C_MENU0 || c >= C_MENU0 + 8) return false;
+        int i = c - C_MENU0;
+        *b = {MENU_X + (i % 4) * MENU_CW, MENU_Y + 28 + (i / 4) * MENU_CH, MENU_CW, MENU_CH};
+        return true;
+    }
+    uint8_t p = u.page();
+    switch (c) {
+        case C_BACK: if (!hasBack(u)) return false; *b = {0, 0, 100, TOP}; return true;
+        case C_MENU: if (p != P_TABS) return false; *b = {W - 48, 0, 48, TOP}; return true;
+        case C_PREV: if (p != P_DETAIL) return false; *b = {W - 100, 0, 50, TOP}; return true;
+        case C_NEXT: if (p != P_DETAIL) return false; *b = {W - 50, 0, 50, TOP}; return true;
+        case C_RESCAN: if (p != P_WIFI) return false; *b = {W - 90, 0, 90, TOP}; return true;
+        case C_HEAD:   // the tab's details (Enter): the payouts' totals, the account explained, every Instagram stat
+            if (p != P_TABS || u.v.tab < RK_PAYOUTS) return false;
+            *b = u.v.tab == RK_PAYOUTS ? Box{0, TOP, W, PAY_SUM_H} : Box{0, TOP, W, HEAD_H};
+            return true;
+        default: break;
+    }
+    if (c >= C_TAB0 && c < C_TAB0 + TAB_COUNT) {
+        if (p != P_TABS) return false;
+        *b = {(c - C_TAB0) * (W / TAB_COUNT), H - TABS, W / TAB_COUNT, TABS};
+        return true;
+    }
+    if (c >= C_BTN0 && c < C_BTN0 + 3) {
+        int n = buttonCount(u), i = c - C_BTN0;
+        if (i >= n) return false;
+        int bw = (W - 2 * MX - (n - 1) * 8) / n;
+        *b = {MX + i * (bw + 8), H - BTN_H - 6, bw, BTN_H};
+        return true;
+    }
+    return false;
+}
+
+inline int hit(const Ui &u, int x, int y)
+{
+    for (int c = 0; c < C_COUNT; c++) {
+        Box b;
+        if (box(u, c, &b) && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return c;
+    }
+    return C_NONE;
+}
+
+// the tools' grid: 3 x 3 cells under the bar
+inline Box toolCell(int i)
+{
+    int cw = (W - 2 * 8) / 3, ch = (H - TOP - 8) / 3;
+    return {8 + (i % 3) * cw, TOP + 4 + (i / 3) * ch, cw, ch};
+}
+
+// the row (list) or cell (tools) under a finger, -1 none
+inline int rowAt(const Ui &u, int x, int y)
+{
+    if (u.menu) return -1;
+    uint8_t p = u.page();
+    if (p == P_TOOLS) {
+        for (int i = 0; i < 9 && i < u.v.count; i++) {
+            Box b = toolCell(i);
+            if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return i;
+        }
+        return -1;
+    }
+    if (!(u.listTab() || p == P_WIFI)) return -1;
+    int t = listTop(u);
+    if (y < t || y >= listBottom(u)) return -1;
+    int i = (y - t + (int)(u.lscroll + 0.5f)) / ROW_H;
+    return i < u.v.count ? i : -1;
+}
+
+// ---------------------------------------------------------------- drawing
+inline void chevron(G &g, int cx, int cy, bool left, uint16_t c)
+{
+    int d = left ? 1 : -1;
+    g.wline(cx + 3 * d, cy - 7, cx - 4 * d, cy, 2.2f, c);
+    g.wline(cx - 4 * d, cy, cx + 3 * d, cy + 7, 2.2f, c);
+}
+
+// the right of the top bar: sync state, the time, the battery; returns where it ends
+inline int statusRight(G &g, const Ui &u, int x)
+{
+    if (!u.st.have) return x;
+    const EtStatus &s = u.st.s;
+    int cy = TOP / 2;
+    if (s.battery <= 100) {
+        char b[8];
+        snprintf(b, sizeof b, "%d%%", s.battery);
+        g.text(b, x, cy, fSmall(), col(s.battery <= 15 ? EC_BAD : EC_DIM), lgfx::middle_right);
+        x -= g.width(b, fSmall()) + 8;
+    }
+    if (s.flags & EF_TIME) {
+        char c[8];
+        snprintf(c, sizeof c, "%d:%02d", s.hour, s.minute);
+        g.text(c, x, cy, fBody(), col(EC_TEXT), lgfx::middle_right);
+        x -= g.width(c, fBody()) + 8;
+    }
+    const char *state = (s.flags & EF_SYNCING) ? "Syncing" : (s.flags & EF_OFFLINE) ? "Offline" : (s.flags & EF_ERROR) ? "Sync error" : nullptr;
+    if (state) {
+        g.text(state, x, cy, fSmall(), col((s.flags & EF_SYNCING) ? EC_DIM : EC_BAD), lgfx::middle_right);
+        x -= g.width(state, fSmall()) + 8;
+    }
+    return x;
+}
+
+inline void topBar(G &g, const Ui &u, const char *where)
+{
+    if (!g.rows(0, TOP)) return;
+    uint8_t p = u.page();
+    int cy = TOP / 2, left = MX;
+    if (hasBack(u)) {
+        uint16_t c = u.pressed == C_BACK ? col(EC_TEXT) : col(EC_DIM);
+        chevron(g, 14, cy, true, c);
+        g.text(p == P_TOOL ? "Tools" : "Back", 25, cy, fBody(), c);
+        left = 100;
+    }
+    int right = W - MX;
+    if (p == P_TABS) {   // the menu: three dots
+        uint16_t c = u.pressed == C_MENU || u.menu ? col(EC_TEXT) : col(EC_DIM);
+        for (int k = -1; k <= 1; k++) g.circle(W - 24 + k * 7, cy, 2, c);
+        right = W - 50;
+    }
+    if (p == P_DETAIL) {   // previous / next order
+        bool canPrev = u.v.detail > 0, canNext = u.v.detail + 1 < u.v.count;
+        chevron(g, W - 75, cy, true, u.pressed == C_PREV ? col(EC_TEXT) : col(canPrev ? EC_DIM : EC_FAINT));
+        chevron(g, W - 25, cy, false, u.pressed == C_NEXT ? col(EC_TEXT) : col(canNext ? EC_DIM : EC_FAINT));
+        char n[24];
+        snprintf(n, sizeof n, "%d of %d", u.v.detail + 1, u.v.count);
+        g.text(n, (left + W - 100) / 2, cy, fBody(), col(EC_DIM), lgfx::middle_center);
+        return;
+    }
+    if (p == P_WIFI) {
+        g.text("Rescan", W - MX, cy, fBody(), u.pressed == C_RESCAN ? col(EC_TEXT) : col(EC_DIM), lgfx::middle_right);
+        right = W - 96;
+    } else right = statusRight(g, u, right);
+    if (p == P_TABS && u.v.tab <= RK_PAYOUTS) {   // a list's name and how many (the dashboards have their own title)
+        const char *name = TAB_NAMES[u.v.tab];
+        g.text(name, MX, cy, fBold(), col(EC_TEXT));
+        if (u.v.tab <= RK_SHIPPED && (u.v.flags & EVF_LOADED)) {
+            char c[12];
+            snprintf(c, sizeof c, "%d", u.v.total);
+            g.text(c, MX + g.width(name, fBold()) + 8, cy + 1, fBody(), col(EC_DIM));
+        }
+    } else if (where && *where) g.text(g.fitTo(where, fBody(), right - left - 8), left, cy, fBody(), col(EC_DIM));
+}
+
+inline void tabBar(G &g, const Ui &u)
+{
+    if (!g.rows(H - TABS, TABS)) return;
+    g.hline(0, H - TABS, W, LINE);
+    int cw = W / TAB_COUNT;
+    for (int i = 0; i < TAB_COUNT; i++) {
+        bool on = u.v.tab == i, pressed = u.pressed == C_TAB0 + i;
+        uint16_t c = pressed ? col(EC_TEXT) : on ? col(EC_ACCENT) : col(EC_DIM);
+        g.text(TAB_SHORT[i], i * cw + cw / 2, H - TABS / 2 - 1, fBody(), c, lgfx::middle_center);
+        if (on) g.fill(i * cw + cw / 2 - 10, H - 6, 20, 2, col(EC_ACCENT));
+    }
+}
+
+inline void listRow(G &g, const Ui &u, int i, int y)
+{
+    const ListRow *r = u.list ? u.list->at(i) : nullptr;
+    bool sel = i == u.v.sel, pressed = i == u.pressedRow;
+    if (pressed || sel) g.round(6, y + 2, W - 12, ROW_H - 4, 10, pressed ? CARD2 : CARD);
+    if (!r) {   // not here yet: where it will be
+        g.round(MX, y + 12, 120, 8, 4, CARD2);
+        g.round(MX, y + 28, 190, 6, 3, CARD);
+        return;
+    }
+    uint8_t k = u.list->kind;
+    if (k == RK_PAYOUTS) {
+        g.text(r->a, MX, y + ROW_H / 2, fBody(), col(EC_TEXT));
+        g.text(r->b, W - MX, y + ROW_H / 2, fBold(), col(r->color), lgfx::middle_right);
+        return;
+    }
+    // orders and networks: the name and the figure; under them the items and the status
+    int tw = g.width(r->b, fBody());
+    g.text(r->b, W - MX, y + 14, fBody(), col(EC_TEXT), lgfx::middle_right);
+    int xr = W - MX - tw - 8;
+    struct Badge { int flag; const char *t; uint8_t c; };
+    static const Badge BADGES[3] = {{RF_GIFT, "G", EC_PURPLE}, {RF_MSG, "M", EC_INFO}, {RF_PERS, "P", EC_WARN}};
+    for (const Badge &b : BADGES)
+        if (r->flags & b.flag) { g.text(b.t, xr, y + 14, fBold(), col(b.c), lgfx::middle_right); xr -= g.width(b.t, fBold()) + 5; }
+    int xl = MX;
+    if (r->flags & RF_BLACK) { g.circle(xl + 4, y + 14, 5, c565(170, 170, 180)); g.circle(xl + 4, y + 14, 4, BG); xl += 13; }
+    if (r->flags & RF_PURPLE) { g.circle(xl + 4, y + 14, 5, c565(150, 60, 230)); xl += 13; }
+    g.text(g.fitTo(r->a.empty() ? std::string("(no name)") : r->a, fBold(), xr - xl - 6), xl, y + 14, fBold(), col(EC_TEXT));
+    int dw = r->d.empty() ? 0 : g.width(r->d, fSmall()) + 10;
+    if (!r->d.empty()) g.text(r->d, W - MX, y + 33, fSmall(), col(r->color), lgfx::middle_right);
+    g.text(g.fitTo(r->c, fSmall(), W - 2 * MX - dw), MX, y + 33, fSmall(), col(EC_DIM));
+}
+
+inline void drawList(G &g, const Ui &u)
+{
+    int top = listTop(u), bottom = listBottom(u), ls = (int)(u.lscroll + 0.5f);
+    int clipTop = std::max(0, top - g.y0), clipBot = std::min(g.s.height(), bottom - g.y0);
+    if (clipTop >= clipBot) return;
+    g.s.setClipRect(0, clipTop, W, clipBot - clipTop);
+    for (int i = ls / ROW_H; i < u.v.count; i++) {
+        int y = top + i * ROW_H - ls;
+        if (y >= bottom) break;
+        if (g.rows(y, ROW_H)) listRow(g, u, i, y);
+    }
+    int ms = listMaxScroll(u, u.v.count);
+    if (ms > 0) {
+        int vh = bottom - top, th = std::max(16, vh * vh / (u.v.count * ROW_H + 6));
+        g.fill(W - 4, top + (vh - th) * std::min(ls, ms) / ms, 2, th, LINE);
+    }
+    g.s.clearClipRect();
+}
+
+// a list with nothing in it (yet): what the panel says
+inline void emptyState(G &g, const Ui &u, int y)
+{
+    if (!u.panel || !u.panel->have) return;
+    const Panel &p = u.panel->panel;
+    g.text(p.title, W / 2, y, fTitle(), col(u.v.tab == RK_TOSHIP && (u.v.flags & EVF_LOADED) ? EC_GOOD : EC_TEXT), lgfx::middle_center);
+    if (!p.sub.empty()) g.text(g.fitTo(p.sub, fBody(), W - 2 * MX), W / 2, y + 26, fBody(), col(EC_DIM), lgfx::middle_center);
+    if (!p.paras.empty()) g.text(g.fitTo(p.paras[0].text, fSmall(), W - 2 * MX), W / 2, y + 48, fSmall(), col(p.paras[0].color), lgfx::middle_center);
+}
+
+inline void drawTools(G &g, const Ui &u)
+{
+    for (int i = 0; i < 9 && i < u.v.count; i++) {
+        Box b = toolCell(i);
+        if (!g.rows(b.y, b.h)) continue;
+        bool sel = i == u.v.sel, pressed = i == u.pressedRow;
+        if (pressed || sel) g.round(b.x + 3, b.y + 3, b.w - 6, b.h - 6, 12, pressed ? CARD2 : CARD);
+        const ListRow *r = u.list && u.list->kind == RK_TOOLS ? u.list->at(i) : nullptr;
+        char num[4];
+        snprintf(num, sizeof num, "%d", i + 1);
+        g.text(r ? r->a : std::string(""), b.x + b.w / 2, b.y + b.h / 2 - 6, fBold(), col(EC_TEXT), lgfx::middle_center);
+        g.text(num, b.x + b.w / 2, b.y + b.h / 2 + 16, fSmall(), col(EC_FAINT), lgfx::middle_center);
+    }
+}
+
+inline void buttons(G &g, const Ui &u)
+{
+    for (int i = 0; i < buttonCount(u); i++) {
+        Box b;
+        box(u, C_BTN0 + i, &b);
+        bool pressed = u.pressed == C_BTN0 + i;
+        g.round(b.x, b.y, b.w, b.h, 12, pressed ? CARD2 : CARD);
+        g.text(buttonName(u, i), b.x + b.w / 2, b.y + b.h / 2, fBold(), col(i == 0 ? EC_TEXT : EC_DIM), lgfx::middle_center);
+    }
+}
+
+inline void drawMenu(G &g, const Ui &u)
+{
+    dim(g, 0, H, 0.3f);
+    int h = 28 + 2 * MENU_CH + 8;
+    g.round(MENU_X - 4, MENU_Y, 4 * MENU_CW + 8, h, 16, CARD);
+    g.text("Etsy", MENU_X + 10, MENU_Y + 16, fBold(), col(EC_ACCENT));
+    for (int i = 0; i < 8; i++) {
+        Box b;
+        box(u, C_MENU0 + i, &b);
+        if (u.pressed == C_MENU0 + i) g.round(b.x + 2, b.y + 2, b.w - 4, b.h - 4, 10, CARD2);
+        g.text(MENU_NAMES[i], b.x + b.w / 2, b.y + b.h / 2, fBody(), col(i == 7 ? EC_DIM : EC_TEXT), lgfx::middle_center);
+    }
+}
+
+// the whole picture, rows [g.y0, g.y0 + band height)
+inline void draw(G &g, const Ui &u)
+{
+    g.s.fillScreen(BG);
+    g.s.setTextWrap(false);
+    const char *where = u.st.have ? u.st.s.where : "";
+    if (!u.linked || !u.panel || (!u.panel->have && !u.haveView)) {   // nothing from the Cardputer yet
+        topBar(g, u, where);
+        g.text("Etsy", W / 2, 110, fTitle(), col(EC_ACCENT), lgfx::middle_center);
+        g.text("Waiting for the Cardputer...", W / 2, 140, fBody(), col(EC_DIM), lgfx::middle_center);
+        return;
+    }
+    uint8_t p = u.page();
+    const View &pv = *u.panel;
+    int head, bottom;
+    panelArea(u, &head, &bottom);
+    switch (p) {
+        case P_TABS:
+            if (u.v.tab == RK_PAYOUTS && pv.have && u.v.count) {   // the total, and the way to the totals by year
+                int cy = TOP + PAY_SUM_H / 2;
+                if (u.pressed == C_HEAD) g.fill(0, TOP, W, PAY_SUM_H, CARD);
+                g.text(pv.panel.right, MX, cy, fBold(), col(EC_GOOD));
+                int x = MX + g.width(pv.panel.right, fBold()) + 10;
+                g.text(g.fitTo(pv.panel.sub, fSmall(), W - x - 90), x, cy + 1, fSmall(), col(EC_DIM));
+                g.text("By year  >", W - MX, cy, fBody(), col(EC_DIM), lgfx::middle_right);
+                g.hline(MX, TOP + PAY_SUM_H - 1, W - 2 * MX, LINE);
+            }
+            if (u.listTab()) {
+                if (u.v.count) drawList(g, u);
+                else emptyState(g, u, 100);
+            } else if (pv.have) {
+                if (u.pressed == C_HEAD) g.fill(0, head, W, HEAD_H - 2, CARD);
+                pv.drawHeader(g, head, u.v.tab == RK_PAYOUTS + 1 ? "Explained  >" : "All  >");
+                pv.drawBody(g, head + HEAD_H, bottom, (int)(u.scroll + 0.5f));
+            }
+            tabBar(g, u);
+            break;
+        case P_WIFI:
+            if (u.v.flags & EVF_SCANNING) g.text("Scanning...", W / 2, 120, fBody(), col(EC_DIM), lgfx::middle_center);
+            else if (!u.v.count) g.text("No networks found", W / 2, 120, fBody(), col(EC_DIM), lgfx::middle_center);
+            else drawList(g, u);
+            break;
+        case P_TOOLS: drawTools(g, u); break;
+        default:
+            if (pv.have) {
+                pv.drawHeader(g, head);
+                pv.drawBody(g, head + HEAD_H, bottom, (int)(u.scroll + 0.5f));
+            }
+            buttons(g, u);
+            break;
+    }
+    topBar(g, u, p == P_WIFI ? "Wi-Fi" : p == P_TOOLS ? "Tools" : where);
+    if (u.menu) drawMenu(g, u);
+}
 
 }  // namespace etv

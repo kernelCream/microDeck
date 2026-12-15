@@ -32,30 +32,50 @@ be shown here.
 The app runs as the SD app **Etsy**: the Cardputer keeps its screen, keys and all the syncing; the
 CYD above shows what deserves the big screen, sent over the EXT header (`shared/etsy_link.h`):
 
-- To ship / Shipped: the selected order in full (ship-to, items and options, buyer note, gift,
-  tracking, payment). Shipped orders come from the SD card cache; one not cached yet shows what the
-  list knows until Enter loads it.
-- Payouts: the selected payout, totals and every year. Account: balance, pending, paid to the bank
-  and the order counts. Instagram: followers, today / 7 days, latest posts.
+- The tabs: To ship, Shipped and Payouts as lists to tap; Account (balance, pending, paid to the
+  bank, the order counts) and Instagram (followers, today / 7 days, latest posts) as dashboards.
+- An order in full (ship-to, items and options, buyer note, gift, tracking, payment). Shipped orders
+  come from the SD card cache.
 - Help, Info and the other documents, the Wi-Fi setup and the Tools menu.
 
 While the Cardputer scrolls an order or document, the CYD follows; otherwise drag on the CYD to
 scroll. When the Cardputer dims, so does the CYD. Hold G0 for 2 s to go back to TinyDeck Home.
 The CYD's fonts are ASCII: accents are dropped and currency signs become codes (EUR, GBP).
 
+### Touch (the top screen)
+
+Everything but typing (the Wi-Fi password, the tools' own keys) can be done on the CYD:
+
+| Where | Touch | |
+|---|---|---|
+| Tabs | the tab bar, or swipe across | To ship / Shipped / Payouts / Account / Instagram |
+| To ship, Shipped | tap an order | open it (on both screens) |
+| Payouts | tap a payout; the total at the top | pick it; the totals by year |
+| Account, Instagram | the header | the explanations / every stat and post |
+| | **...** (top right) | the menu: sync now, refresh the tab, tools, Wi-Fi, info, help, brightness |
+| An order | **<** **>** in the bar | the previous / next order |
+| Anywhere | **< Back**, or swipe right | back |
+| Tools | tap a tool | open it (it runs on the Cardputer); **Close the tool** to leave it |
+| Wi-Fi | tap a network; **Rescan** | pick it (type the password on the Cardputer, then **Connect**) |
+| Setup | **Wi-Fi**, **Tools**, **Info** | |
+
+Drag to scroll (it glides on when let go). A row or button lights the moment a finger lands. The lists
+come over a window of 40 rows at a time (the shipped history can be thousands long); rows scrolled to
+before they arrive show as grey bars for a moment. On the CYD-S3 each frame is drawn whole and sent in
+one go; the classic CYD gets the same pages, drawn in 40-row bands.
+
 | Folder | |
 |---|---|
-| `cardputer/` | the app (PlatformIO, Arduino); `src/deck.cpp` builds the CYD's panels |
-| `cyd/` | the CYD side (PlatformIO, Arduino, LovyanGFX) |
-| `shared/` | `etsy_link.h` (the link), `etsy_view.h` (the CYD's layout and drawing) |
-| `tools/host` | `./build.sh` draws the CYD's screens on the PC (`out/*.png`) |
+| `cardputer/` | the app (PlatformIO, Arduino); `src/deck.cpp` builds the CYD's panels, the view and the list's rows, and queues its taps |
+| `cyd/` | the CYD side (PlatformIO, Arduino, LovyanGFX): envs `cyd-s3` (the CYD-S3) and `cyd` (the classic CYD) |
+| `shared/` | `etsy_link.h` (the link), `etsy_view.h` (the CYD's pages, layout and drawing, and where its controls sit) |
+| `tools/host` | `./build.sh` draws the CYD's pages on the PC (`out/*.png`), whole and in bands |
 
-Build both, pack, and send to the card while TinyDeck Home is on its home screen:
+Build all three halves, pack, and send to the card while TinyDeck Home is on its home screen:
 
 ```
-(cd cardputer && pio run) && (cd cyd && pio run)
-python ../../home/tinydeck-home/tools/sdapps.py        # or copy the two .pio/build/*/firmware.bin by hand
-python ../../home/tinydeck-home/tools/push.py <folder with tinydeck/apps/Etsy> /dev/ttyACM0
+tools/pack.sh                                                     # -> release/sdcard/tinydeck/apps/Etsy
+python ../../home/tinydeck-home/tools/push.py release/sdcard /dev/ttyACM0
 ```
 
 ## Build and flash on its own

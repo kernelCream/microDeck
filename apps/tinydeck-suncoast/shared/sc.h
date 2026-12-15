@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define SC_BAUD 2000000
+#define SC_BAUD_S3 5000000   // a CYD-S3 (TinyDeck Home says so: NVS "tdk"/"cydkind" = 2)
 #define SC_MAXPAY 1000
 #define SC_MAXCAR 16
 #define SC_MAXPED 16
@@ -72,7 +73,10 @@ enum : uint8_t {
     SC_BRIGHT = 0x04,     // u8 0..255
     SC_REQ = 0x40,        // CYD -> Cardputer: say everything again
     SC_FPS = 0x43,        // CYD -> Cardputer: u8 fps, u8 triangles/32, u16 free KB
+    SC_PAD = 0x44,        // CYD -> Cardputer: u8 held (PAD_*), u8 pressed (PADP_*): the touch controls, every 16 ms while touched
 };
+enum : uint8_t { PAD_FWD = 1, PAD_BACK = 2, PAD_LEFT = 4, PAD_RIGHT = 8, PAD_SPRINT = 16 };
+enum : uint8_t { PADP_ACTION = 1, PADP_CAM = 2, PADP_HORN = 4 };
 
 static inline uint16_t sc_crc16(const uint8_t *p, int n, uint16_t c)
 {

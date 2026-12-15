@@ -68,6 +68,7 @@ typedef struct {
 // ---------------------------------------------------------------- the link: CYD RXD <- Cardputer G3, TXD -> G4
 // Frame: A5 4B | type | len LE16 | payload | CRC16-CCITT LE (over type, len, payload)
 #define KP_BAUD 2000000
+#define KP_BAUD_S3 5000000   // a CYD-S3 (TinyDeck Home says so: NVS "tdk"/"cydkind" = 2)
 enum {
     KP_STATE = 0x02,   // kp_state_t
     KP_MSG = 0x03,     // u8 kind (0 info, 1 good, 2 warn), u8 seconds, text: a line at the foot of the view

@@ -1,0 +1,16 @@
+# The CYD-S3 (Hosyond ESP32-S3 2.8" IPS, 16 MB flash, 8 MB octal PSRAM): Home keeps this in one of its app
+# slots; the cartridges go in its "gbcart" partition (4 MB).
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESP_SYSTEM_MEMPROT_FEATURE=n
+# the link is UART0 (IO43/44); the board's USB is the S3's own: the log goes there (a PC may listen)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_BOOTLOADER_LOG_LEVEL_INFO=y
+# a crash says where on the USB before the reboot (three in a row still send the board back to Home)
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+# PSRAM, only where asked for (heap_caps_malloc with MALLOC_CAP_SPIRAM): cartridge RAM past what fits inside
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
