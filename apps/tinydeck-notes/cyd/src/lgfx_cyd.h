@@ -1,5 +1,47 @@
 // The CYD panel (ILI9341 on SPI2) and its touch controller (XPT2046, bit-banged), from TinyDeck Flight.
+// Built with CYD_S3, the CYD-S3 (the deck's top screen since 2026-12-11) takes their place: the board file
+// TinyDeck Home and every app share (home/tinydeck-home/boards/cyd_s3_board.h), under the same names.
 #pragma once
+#ifdef CYD_S3
+#include "cyd_s3_board.h"
+#define CYD_W 320
+#define CYD_H 240
+static cyds3::Device tft;
+static cyds3::Link s3link;
+static uint32_t displayHz = 80000000;
+static Preferences prefs;
+static bool calOk = true;
+static bool displayCheck(uint32_t hz)
+{
+    tft.setWriteHz(hz);
+    const int W = 160, H = 8;
+    static uint16_t out[W * H], in[W * H];
+    uint32_t seed = 0x1234567u ^ hz;
+    for (int i = 0; i < W * H; i++) { seed = seed * 1664525u + 1013904223u; out[i] = (uint16_t)(seed >> 16); }
+    tft.pushImage(0, 0, W, H, out);
+    tft.readRect(0, 0, W, H, in);
+    int bad = 0;
+    for (int i = 0; i < W * H; i++) {
+        uint16_t a = out[i], b = in[i];
+        int dr = (a >> 11) - (b >> 11), dg = ((a >> 5) & 63) - ((b >> 5) & 63), db = (a & 31) - (b & 31);
+        if (dr < -1 || dr > 1 || dg < -1 || dg > 1 || db < -1 || db > 1) bad++;
+    }
+    return bad <= W * H / 200;
+}
+static void pickDisplaySpeed()
+{
+    bool fast = displayCheck(80000000), safe = displayCheck(40000000);
+    displayHz = fast && safe ? 80000000 : 40000000;
+    tft.setWriteHz(displayHz);
+}
+static bool touchXY(int *x, int *y)
+{
+    cyds3::Touch t = cyds3::read_touch(tft);
+    if (!t.n) return false;
+    *x = t.x[0], *y = t.y[0];
+    return true;
+}
+#else
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <Preferences.h>
@@ -137,4 +179,4 @@ static bool touchXY(int *x, int *y)
     *y = constrain((int)(cal[3] * px + cal[4] * py + cal[5]), 0, CYD_H - 1);
     return true;
 }
-
+#endif  // CYD_S3

@@ -1,5 +1,5 @@
 // TinyDeck Notes: both screens' drawing (portable: the PC preview draws them too).
-//   CYD (320 x 240)       the note in big type, made to be left up on a desk
+//   CYD (320 x 240)       the notes to touch: the list, a note in big type, the note being written
 //   Cardputer (240 x 135) the list of notes and the editor
 // Grey on black; the accent (a warm yellow) only marks what is picked, the cursor and ticked boxes.
 #pragma once
@@ -129,8 +129,14 @@ inline void checkbox(Gfx &g, int cx, int cy, bool done, int r = 7)
 }
 
 // ================================================================ the CYD
+// Three pages, all to touch: the list of notes (tap one to read it, + for a new one), a note in big type
+// (tap a box to tick it, tap the text to write there; pin, delete and write in the bar), and the note being
+// written (tap to put the cursor there; to do, bullet and heading for its line; Done). The controls and
+// the rows are laid out once (box, row_at) for both the drawing and the finger, so the two always agree.
 namespace cyd {
-constexpr int W = 320, H = 240, MX = 22, TOP = 34, TEXT_W = W - 2 * MX;
+constexpr int W = 320, H = 240, MX = 22, BAR = 42, TOP = BAR + 8, TEXT_W = W - 2 * MX;
+constexpr int ROW_H = 54;        // a note in the list: a finger and more
+constexpr int MAX_ROWS = 256;    // the list this side keeps
 
 inline ntext::Style style()
 {
@@ -141,83 +147,273 @@ inline ntext::Style style()
     return s;
 }
 
+// a note in the list (NL_LIST_ROW)
+struct ListRow {
+    char title[56], snip[56];
+    uint32_t mtime;
+    uint8_t pinned;
+};
+
+enum Page : uint8_t { P_LIST, P_NOTE, P_EDIT };
+// what can be tapped: the bar's controls, and the delete dialog's answers
+enum Ctl : int8_t { C_NONE = -1, C_BACK, C_NEW, C_PIN, C_DELETE, C_EDIT, C_DONE, C_TODO, C_BULLET, C_HEAD, C_KEEP, C_YES, C_COUNT };
+struct Box { int x, y, w, h; };
+
 struct View {
     const char *text = "";
     int n = 0;
     const ntext::VLine *lines = nullptr;
     int nl = 0, content_h = 0, title_end = 0;
-    float scroll = 0;      // pixels
+    float scroll = 0;      // the note, pixels
     NState st = {};
     bool cursor_on = false;
     float hints = 0;       // the key hints at the foot, 0..1
     bool have = false;     // a note to show (or the list is empty)
     bool linked = true;
+    uint8_t page = P_LIST;
+    const ListRow *rows = nullptr;
+    int nrows = 0;
+    float lscroll = 0;     // the list, pixels
+    int pressed = C_NONE;  // the control under a finger
+    int pressed_row = -1;  // the row under a finger (or tapped, until the Cardputer has it on show)
 };
 
 inline int max_scroll(const View &v) { int m = v.content_h + 24 - (H - TOP); return m > 0 ? m : 0; }
+inline int list_max_scroll(const View &v) { int m = v.nrows * ROW_H + 8 - (H - BAR); return m > 0 ? m : 0; }
 
-inline void draw_line(Gfx &g, const View &v, const ntext::VLine &l, int y)
+// where each control sits on the page shown (false: not on this page)
+inline bool box(const View &v, int c, Box *b)
 {
-    int x = MX + l.x;
-    int fh = nfont::height(l.font);
-    switch (l.kind) {
-        case ntext::K_BLANK: return;
-        case ntext::K_TITLE: text(g, x, y, v.text + l.src, l.len, l.font, th::TEXT); return;
-        case ntext::K_HEAD: text(g, x, y, v.text + l.src, l.len, l.font, th::TEXT); return;
-        case ntext::K_BULLET:
-            if (l.first) g.scircle(MX + 7, y + fh / 2 + 1, 2, th::DIM);
-            text(g, x, y, v.text + l.src, l.len, l.font, BODY);
-            return;
-        case ntext::K_TODO:
-        case ntext::K_DONE: {
-            bool done = l.kind == ntext::K_DONE;
-            if (l.first) checkbox(g, MX + 7, y + fh / 2 + 1, done);
-            text(g, x, y, v.text + l.src, l.len, l.font, done ? th::FAINT : BODY);
-            return;
-        }
-        default: text(g, x, y, v.text + l.src, l.len, l.font, BODY); return;
+    if (v.st.mode == NM_CONFIRM) {   // the dialog: only its answers
+        if (c == C_KEEP) { *b = {40, 138, 120, 46}; return true; }
+        if (c == C_YES) { *b = {160, 138, 120, 46}; return true; }
+        return false;
+    }
+    switch (v.page) {
+        case P_LIST:
+            if (c == C_NEW) { *b = {W - 52, 0, 52, BAR}; return true; }
+            return false;
+        case P_NOTE:
+            switch (c) {
+                case C_BACK: *b = {0, 0, 104, BAR}; return true;
+                case C_PIN: *b = {W - 156, 0, 52, BAR}; return true;
+                case C_DELETE: *b = {W - 104, 0, 52, BAR}; return true;
+                case C_EDIT: *b = {W - 52, 0, 52, BAR}; return true;
+                default: return false;
+            }
+        case P_EDIT:
+            switch (c) {
+                case C_BACK: *b = {0, 0, 104, BAR}; return true;
+                case C_TODO: *b = {W - 212, 0, 48, BAR}; return true;
+                case C_BULLET: *b = {W - 164, 0, 48, BAR}; return true;
+                case C_HEAD: *b = {W - 116, 0, 48, BAR}; return true;
+                case C_DONE: *b = {W - 68, 0, 68, BAR}; return true;
+                default: return false;
+            }
+    }
+    return false;
+}
+
+inline int hit(const View &v, int x, int y)
+{
+    for (int c = 0; c < C_COUNT; c++) {
+        Box b;
+        if (box(v, c, &b) && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return c;
+    }
+    return C_NONE;
+}
+
+// the list's row under a finger, -1 none
+inline int row_at(const View &v, int x, int y)
+{
+    (void)x;
+    if (v.page != P_LIST || v.st.mode == NM_CONFIRM || y < BAR) return -1;
+    int i = (y - BAR + (int)(v.lscroll + 0.5f)) / ROW_H;
+    return i < v.nrows ? i : -1;
+}
+
+// the byte in the note a tap at x, y points at (where the cursor goes): the nearest gap between characters
+inline int offset_at(const View &v, int x, int y)
+{
+    if (v.nl <= 0) return 0;
+    int cy = y - TOP + (int)(v.scroll + 0.5f);
+    int li = 0;
+    for (int i = 0; i < v.nl; i++)
+        if (v.lines[i].y <= cy) li = i;
+    const ntext::VLine &l = v.lines[li];
+    if (li == v.nl - 1 && cy > l.y + nfont::height(l.font) + 8) return v.n;   // under the last line: the end
+    if (l.kind == ntext::K_BLANK) return l.src;
+    int i = l.src, e = l.src + l.len, px = MX + l.x;
+    while (i < e) {
+        int k;
+        uint32_t cp = nfont::utf8(v.text + i, e - i, &k);
+        int a = nfont::advance(l.font, cp);
+        if (px + a / 2 > x) break;
+        px += a;
+        i += k;
+    }
+    // a wrapped line's last space belongs to the next line: stay before it
+    if (i == e && li + 1 < v.nl && v.lines[li + 1].src == e && i > l.src) {
+        i--;
+        while (i > l.src && ((uint8_t)v.text[i] & 0xC0) == 0x80) i--;
+    }
+    return i;
+}
+
+// the style of the cursor's line (lit in the editor's bar)
+inline uint8_t cursor_kind(const View &v)
+{
+    int c = v.st.cursor > v.n ? v.n : v.st.cursor, ps = c, pe = c, skip;
+    while (ps > 0 && v.text[ps - 1] != '\n') ps--;
+    while (pe < v.n && v.text[pe] != '\n') pe++;
+    return ntext::classify(v.text + ps, pe - ps, &skip);
+}
+
+// the bar's little drawings, centred on cx, cy
+inline void icon(Gfx &g, int c, int cx, int cy, uint16_t col)
+{
+    switch (c) {
+        case C_NEW:   // a plus
+            g.fill(cx - 9, cy - 1, 19, 3, col);
+            g.fill(cx - 1, cy - 9, 3, 19, col);
+            break;
+        case C_BACK:   // a chevron
+            g.wline(cx + 3, cy - 8, cx - 4, cy, 2.4f, col);
+            g.wline(cx - 4, cy, cx + 3, cy + 8, 2.4f, col);
+            break;
+        case C_PIN:   // a pushpin (straight strokes as rectangles: exact in any band)
+            g.scircle(cx, cy - 4, 6, col);
+            g.fill(cx - 1, cy + 1, 2, 10, col);
+            break;
+        case C_DELETE:   // a bin
+            g.fill(cx - 9, cy - 7, 19, 2, col);
+            g.fill(cx - 3, cy - 10, 7, 2, col);
+            g.fill(cx - 6, cy - 4, 2, 13, col);
+            g.fill(cx + 5, cy - 4, 2, 13, col);
+            g.fill(cx - 6, cy + 8, 13, 2, col);
+            break;
+        case C_EDIT:   // a pencil
+            g.wline(cx - 5, cy + 5, cx + 7, cy - 7, 4.4f, col);
+            g.tri(cx - 10, cy + 10, cx - 8, cy + 3, cx - 3, cy + 8, col);
+            break;
+        case C_TODO:   // a box
+            g.scircle(cx, cy, 8, col);
+            g.scircle(cx, cy, 6, th::BG);
+            break;
+        case C_BULLET:   // a bulleted list
+            for (int k = -6; k <= 6; k += 6) {
+                g.scircle(cx - 7, cy + k, 2, col);
+                g.fill(cx - 2, cy + k - 1, 11, 2, col);
+            }
+            break;
+        case C_HEAD: text(g, cx, cy - nfont::height(nfont::HEAD) / 2, "H", nfont::HEAD, col, CENTER); break;
     }
 }
 
-inline void draw(Gfx &g, const View &v)
+inline void bar_icon(Gfx &g, const View &v, int c, bool on)
 {
-    g.fill(0, 0, W, H, th::BG);
+    Box b;
+    if (!box(v, c, &b)) return;
+    uint16_t col = v.pressed == c ? th::TEXT : on ? ACC : th::DIM;
+    icon(g, c, b.x + b.w / 2, b.y + b.h / 2, col);
+}
+
+// "< Notes": back to the list
+inline void bar_back(Gfx &g, const View &v)
+{
+    uint16_t col = v.pressed == C_BACK ? th::TEXT : th::DIM;
+    icon(g, C_BACK, 14, BAR / 2, col);
+    text(g, 25, BAR / 2 - nfont::height(nfont::BODY) / 2, "Notes", nfont::BODY, col);
+}
+
+// soft edges and a thumb where there is more to scroll
+inline void scroll_marks(Gfx &g, int y0, int sy, int ms, int content_h)
+{
+    if (sy > 0) fade(g, y0, y0 + 14, 0.0f, 1.0f);
+    if (sy < ms) fade(g, H - 22, H, 1.0f, 0.0f);
+    if (ms > 0) {
+        int track = H - y0 - 16, th_ = track * (H - y0) / (content_h > 1 ? content_h : 1);
+        if (th_ < 18) th_ = 18;
+        if (th_ > track) th_ = track;
+        int ty = y0 + 8 + (track - th_) * sy / ms;
+        g.sround(W - 6, ty, 3, th_, 1, th::CARD2);
+    }
+}
+
+inline void draw_list(Gfx &g, const View &v)
+{
     const NState &st = v.st;
-    // the top line: the date and the time, quiet
-    char t1[40], t2[16];
+    int ls = (int)(v.lscroll + 0.5f);
+    if (!v.nrows) {
+        text(g, W / 2, 96, "No notes yet", nfont::TITLE, th::TEXT, CENTER);
+        text(g, W / 2, 136, "Tap + or start typing on the keyboard", nfont::SMALL, th::FAINT, CENTER);
+    }
+    g.s->setClipRect(0, BAR - g.oy, W, H - BAR);
+    for (int i = ls / ROW_H; i < v.nrows; i++) {
+        int y = BAR + i * ROW_H - ls;
+        if (y >= H) break;
+        if (!g.rows(y, ROW_H)) continue;
+        const ListRow &r = v.rows[i];
+        bool on = st.index == i + 1, pressed = v.pressed_row == i;
+        if (pressed || on) g.sround(8, y + 3, W - 16, ROW_H - 6, 12, pressed ? th::CARD2 : th::CARD);
+        char when[24], t[80];
+        fmt_when(r.mtime, st.now, when, sizeof when);
+        int ww = nfont::width(nfont::SMALL, when, (int)strlen(when));
+        text(g, W - MX, y + 11, when, nfont::SMALL, th::FAINT, RIGHT);
+        int tx = MX;
+        if (r.pinned) { g.scircle(MX + 3, y + 8 + nfont::height(nfont::BODY) / 2, 3, on ? ACC : th::DIM); tx = MX + 13; }
+        fit(t, sizeof t, r.title[0] ? r.title : "Untitled", nfont::BODY, W - MX - ww - 10 - tx);
+        text(g, tx, y + 7, t, nfont::BODY, on || pressed ? th::TEXT : SOFT);
+        fit(t, sizeof t, r.snip[0] ? r.snip : "No more text", nfont::SMALL, W - 2 * MX);
+        text(g, MX, y + 32, t, nfont::SMALL, th::FAINT);
+    }
+    g.s->clearClipRect();
+    scroll_marks(g, BAR, ls, list_max_scroll(v), v.nrows * ROW_H + 8);
+    // the bar: the title, how many, the time, a new note
+    text(g, MX, BAR / 2 - nfont::height(nfont::HEAD) / 2, "Notes", nfont::HEAD, th::TEXT);
+    if (v.nrows) {
+        char c[8];
+        snprintf(c, sizeof c, "%d", st.count);
+        text(g, MX + nfont::width(nfont::HEAD, "Notes", 5) + 8, BAR / 2 - nfont::height(nfont::SMALL) / 2 + 1, c, nfont::SMALL, th::FAINT);
+    }
     if (st.now) {
-        fmt_date(st.now, t1, sizeof t1);
-        fmt_hm(st.now, t2, sizeof t2);
-        text(g, MX, 9, t1, nfont::SMALL, th::FAINT);
-        int tx = W - MX;
-        if (st.battery >= 0 && (st.battery <= 20 || (st.flags & NS_CHARGING))) { battery(g, tx - 18, 12, st.battery, st.flags & NS_CHARGING); tx -= 26; }
-        text(g, tx, 9, t2, nfont::SMALL_B, th::DIM, RIGHT);
+        char t[8];
+        fmt_hm(st.now, t, sizeof t);
+        text(g, W - 58, BAR / 2 - nfont::height(nfont::SMALL_B) / 2, t, nfont::SMALL_B, th::DIM, RIGHT);
     }
-    if (!v.linked) {
-        text(g, W / 2, 104, "TinyDeck Notes", nfont::TITLE, th::TEXT, CENTER);
-        text(g, W / 2, 142, "waiting for the Cardputer", nfont::SMALL, th::FAINT, CENTER);
-        return;
-    }
-    if (st.mode == NM_NOSD) {
-        text(g, W / 2, 96, "No microSD card", nfont::TITLE, th::TEXT, CENTER);
-        text(g, W / 2, 136, "Notes are kept in /notes on the card.", nfont::SMALL, th::FAINT, CENTER);
-        return;
-    }
-    if (!v.have) {
-        text(g, W / 2, 92, "No notes yet", nfont::TITLE, th::TEXT, CENTER);
-        text(g, W / 2, 132, "Start typing on the keyboard", nfont::BODY, th::FAINT, CENTER);
-        return;
-    }
-    // the note: drawn between TOP and the bottom, scrolled
+    bar_icon(g, v, C_NEW, false);
+}
+
+// the note, laid out big (below the bar), and the cursor while writing
+inline void draw_note(Gfx &g, const View &v)
+{
+    const NState &st = v.st;
     int sy = (int)(v.scroll + 0.5f);
-    g.s->setClipRect(0, TOP - g.oy, W, H - TOP);
+    g.s->setClipRect(0, BAR - g.oy, W, H - BAR);
     bool empty = v.n == 0 || (v.nl == 1 && v.lines[0].len == 0);
     for (int i = 0; i < v.nl; i++) {
         const ntext::VLine &l = v.lines[i];
         int y = TOP + l.y - sy;
-        if (y > H || y + 40 < TOP) continue;
+        if (y > H || y + 40 < BAR) continue;
         if (empty) break;
-        draw_line(g, v, l, y);
+        int x = MX + l.x, fh = nfont::height(l.font);
+        switch (l.kind) {
+            case ntext::K_BLANK: break;
+            case ntext::K_TITLE:
+            case ntext::K_HEAD: text(g, x, y, v.text + l.src, l.len, l.font, th::TEXT); break;
+            case ntext::K_BULLET:
+                if (l.first) g.scircle(MX + 7, y + fh / 2 + 1, 2, th::DIM);
+                text(g, x, y, v.text + l.src, l.len, l.font, BODY);
+                break;
+            case ntext::K_TODO:
+            case ntext::K_DONE: {
+                bool done = l.kind == ntext::K_DONE;
+                if (l.first) checkbox(g, MX + 7, y + fh / 2 + 1, done);
+                text(g, x, y, v.text + l.src, l.len, l.font, done ? th::FAINT : BODY);
+                break;
+            }
+            default: text(g, x, y, v.text + l.src, l.len, l.font, BODY); break;
+        }
     }
     if (empty) text(g, MX, TOP - sy, st.mode == NM_EDIT ? "New note" : "Empty note", nfont::TITLE, th::FAINT);
     // under the title: when it changed, how long it is
@@ -231,10 +427,6 @@ inline void draw(Gfx &g, const View &v)
         else snprintf(meta, sizeof meta, "Not saved yet");
         int my = TOP + (empty ? 33 : v.title_end - 24) + 2 - sy;
         text(g, MX, my, meta, nfont::SMALL, th::FAINT);
-        if (st.flags & NS_PINNED) {
-            int w = nfont::width(nfont::SMALL, meta, (int)strlen(meta));
-            g.scircle(MX + w + 10, my + 8, 3, ACC);
-        }
     }
     // the cursor
     if (st.mode == NM_EDIT && v.cursor_on && !empty) {
@@ -250,31 +442,70 @@ inline void draw(Gfx &g, const View &v)
         g.fill(MX, TOP + 1 - sy, 2, nfont::height(nfont::TITLE) - 1, ACC);
     }
     g.s->clearClipRect();
-    // soft edges where there is more
-    int ms = max_scroll(v);
-    if (sy > 0) fade(g, TOP, TOP + 14, 0.0f, 1.0f);
-    if (sy < ms) fade(g, H - 22, H, 1.0f, 0.0f);
-    if (ms > 0) {   // where in the note
-        int track = H - TOP - 16, th_ = track * (H - TOP) / (v.content_h + 24);
-        if (th_ < 18) th_ = 18;
-        int ty = TOP + 8 + (track - th_) * sy / ms;
-        g.sround(W - 6, ty, 3, th_, 1, th::CARD2);
+    scroll_marks(g, BAR, sy, max_scroll(v), v.content_h + 24);
+}
+
+inline void draw(Gfx &g, const View &v)
+{
+    g.fill(0, 0, W, H, th::BG);
+    const NState &st = v.st;
+    if (!v.linked) {
+        text(g, W / 2, 104, "TinyDeck Notes", nfont::TITLE, th::TEXT, CENTER);
+        text(g, W / 2, 142, "waiting for the Cardputer", nfont::SMALL, th::FAINT, CENTER);
+        return;
+    }
+    if (st.mode == NM_NOSD) {
+        text(g, W / 2, 96, "No microSD card", nfont::TITLE, th::TEXT, CENTER);
+        text(g, W / 2, 136, "Notes are kept in /notes on the card.", nfont::SMALL, th::FAINT, CENTER);
+        return;
+    }
+    if (v.page == P_LIST && st.mode != NM_CONFIRM) { draw_list(g, v); return; }
+    draw_note(g, v);
+    // the bar
+    bar_back(g, v);
+    if (v.page == P_EDIT) {
+        uint8_t k = cursor_kind(v);
+        bar_icon(g, v, C_TODO, k == ntext::K_TODO || k == ntext::K_DONE);
+        bar_icon(g, v, C_BULLET, k == ntext::K_BULLET);
+        bar_icon(g, v, C_HEAD, k == ntext::K_HEAD);
+        Box b;
+        box(v, C_DONE, &b);
+        text(g, b.x + b.w / 2, BAR / 2 - nfont::height(nfont::BODY) / 2, "Done", nfont::BODY, v.pressed == C_DONE ? ACC : th::TEXT, CENTER);
+    } else {
+        if (st.now) {
+            char t[8];
+            fmt_hm(st.now, t, sizeof t);
+            int tx = 124;
+            text(g, tx, BAR / 2 - nfont::height(nfont::SMALL_B) / 2, t, nfont::SMALL_B, th::FAINT, CENTER);
+            if (st.battery >= 0 && (st.battery <= 20 || (st.flags & NS_CHARGING))) battery(g, tx + 21, BAR / 2 - 5, st.battery, st.flags & NS_CHARGING);
+        }
+        bar_icon(g, v, C_PIN, st.flags & NS_PINNED);
+        bar_icon(g, v, C_DELETE, false);
+        bar_icon(g, v, C_EDIT, false);
     }
     // the keys, for a moment after they were used
-    if (v.hints > 0.02f) {
+    if (v.hints > 0.02f && st.mode != NM_CONFIRM) {
         uint16_t c = th::mix(th::BG, th::FAINT, v.hints);
         const char *h = st.mode == NM_EDIT ? "`  done     Tab  list style     Ctrl Enter  tick"
-                                           : "type  new note     Enter  open     Tab  pin     Del  delete";
+                                           : "type  new note     Enter  write     Tab  pin     Del  delete";
         fade(g, H - 46, H - 30, 1.0f, 1.0f - 0.9f * v.hints);
         fade(g, H - 30, H, 1.0f - 0.9f * v.hints, 1.0f - 0.9f * v.hints);
         text(g, W / 2, H - 20, h, nfont::SMALL, c, CENTER);
     }
     // delete? (the Cardputer asks too)
     if (st.mode == NM_CONFIRM) {
-        fade(g, TOP, H, 1.0f - 0.7f, 1.0f - 0.7f);
-        g.sround(46, 78, 228, 86, 16, th::CARD);
-        text(g, W / 2, 94, "Delete this note?", nfont::HEAD, th::TEXT, CENTER);
-        text(g, W / 2, 130, "Enter deletes it     `  keeps it", nfont::SMALL, th::DIM, CENTER);
+        fade(g, 0, H, 0.3f, 0.3f);
+        g.sround(40, 58, 240, 126, 16, th::CARD);
+        text(g, W / 2, 72, "Delete this note?", nfont::HEAD, th::TEXT, CENTER);
+        char title[64], snip[8], t[64];
+        ntext::summary(v.text, v.n < 400 ? v.n : 400, title, sizeof title, snip, sizeof snip);
+        fit(t, sizeof t, title[0] ? title : "Untitled", nfont::SMALL, 200);
+        text(g, W / 2, 104, t, nfont::SMALL, th::DIM, CENTER);
+        g.hline(40, 138, 240, th::LINE);
+        g.vline(160, 138, 46, th::LINE);
+        int ty = 161 - nfont::height(nfont::BODY) / 2;
+        text(g, 100, ty, "Keep", nfont::BODY, v.pressed == C_KEEP ? ACC : th::TEXT, CENTER);
+        text(g, 220, ty, "Delete", nfont::BODY, v.pressed == C_YES ? th::TEXT : th::BAD, CENTER);
     }
 }
 }  // namespace cyd
