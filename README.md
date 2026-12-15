@@ -351,10 +351,39 @@ CYD's touch calibration.
 | Writer | `apps/tinydeck-writer` | Word processor: .odt/.docx/.txt, PDF export. |
 | Wiki / Ask | `apps/tinydeck-wiki` | Offline Wikipedia: search below, the article on top. Ask answers questions from it. |
 | Notes | `apps/tinydeck-notes` | Quick notes and checklists (plain `.txt` in `/notes`). |
-| Maps | `apps/tinydeck-maps` | Offline OpenStreetMap city maps: vector map on the CYD, search below. |
+| Maps | `apps/tinydeck-maps` | Offline OpenStreetMap maps (a city or a whole state): vector map on the CYD, search below; GPS on the Grove port, hiking trails and camps with a trail card, hike stats and auto-start at trailheads. |
 | Etsy | `apps/tinydeck-etsy` | Etsy shop monitor (needs your own Etsy API app). |
 | dark116 | `systems/dark116` | The Unix-like OS. |
 | GBDuo 2 | `systems/gbduo2` | Game Boy / Color, with guides, maps and live game values on the Cardputer. |
+
+### Ported to the CYD-S3
+
+The apps with a top half for the CYD-S3 (`cyd-s3.bin` in their SD folder; `S3` in
+`home/tinydeck-home/tools/sdapps.py`). Everything on the top screen is made for touch; the Cardputer keeps
+the keyboard. The others still run their classic-CYD half only.
+
+**Ported on the desktop PC** (WSL2 build machine, since 2026-12-12):
+
+| App | On the CYD-S3 |
+|---|---|
+| Notes | Touch list, note and editor. |
+| Etsy | Touch views; taps reach the Cardputer as its keys. |
+| GBDuo 2 | ESP-IDF; the IPS panel, FT6336 touch, cartridges in Home's flash, frames sent in step with the panel's refresh. |
+| MicroAI | New / Again / Stop buttons, jump to the end, fling scrolling. |
+| Keeper | Whole frames pushed to the panel, the state at 40 Hz. |
+| Sky | Pinch to zoom. |
+| Suncoast | Touch stick and ACT / RUN / HORN / CAM buttons. |
+| Academy | Touch as on the classic CYD, without calibration. |
+| Umbra | Two fingers: hold a crate with one, tap with the other to shoot or flip a lever. |
+| Maps (trails, GPS) | The trail list (paged, near you or near the map), trail card, hike HUD and stats. |
+
+Sky, Suncoast, Academy and Umbra are ESP-IDF apps: on the S3 they share `home/tinydeck-home/boards/cyd_s3_idf.cpp`,
+which takes the place of `ili9341.cpp` under the same `lcd::` calls (plus `cyds3::touch_*` and `link_*`);
+`cyd/build.sh s3` builds them into `build_s3/`. The link runs at 5 Mbaud on the S3 (Home tells the Cardputer
+half which top screen it has, in NVS `tdk`/`cydkind`).
+
+**Ported earlier** (on the first build machine, before 2026-12-12): Maps, Rally, Flight, Groove, Code, Pinball,
+Rollaway.
 
 ---
 
