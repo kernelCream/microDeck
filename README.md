@@ -346,7 +346,7 @@ CYD's touch calibration.
 | Keeper | `apps/tinydeck-keeper` | Lighthouse keeper with a voxel island. |
 | Aquarium | `apps/tinydeck-aquarium` | A living aquarium scene. |
 | Groove | `apps/tinydeck-groove` | Groovebox: sound on the S3, touch pads on the CYD (built into Home's flash). |
-| Sky | `apps/tinydeck-sky` | Planetarium (Astronomy Engine, d3-celestial data). |
+| Sky | `apps/tinydeck-sky` | Planetarium (Astronomy Engine, d3-celestial data); the place and clock from a GPS module on the Grove port. |
 | Code | `apps/tinydeck-code` | A small VS Code with Lua 5.4: side bar below, editor on top. |
 | Writer | `apps/tinydeck-writer` | Word processor: .odt/.docx/.txt, PDF export. |
 | Wiki / Ask | `apps/tinydeck-wiki` | Offline Wikipedia: search below, the article on top. Ask answers questions from it. |
@@ -371,13 +371,13 @@ the keyboard. The others still run their classic-CYD half only.
 | GBDuo 2 | ESP-IDF; the IPS panel, FT6336 touch, cartridges in Home's flash, frames sent in step with the panel's refresh. |
 | MicroAI | New / Again / Stop buttons, jump to the end, fling scrolling. |
 | Keeper | Whole frames pushed to the panel, the state at 40 Hz. |
-| Sky | Pinch to zoom. |
+| Sky | Its own touch UI (`cyd/s3/`, PlatformIO): drag to look, pinch or double tap to zoom, tap to pick, Up now, Layers, Time; the GPS fix and place in the corner. The Cardputer half reads a GPS module on the Grove port for the place and the clock. |
 | Suncoast | Touch stick and ACT / RUN / HORN / CAM buttons. |
 | Academy | Touch as on the classic CYD, without calibration. |
 | Umbra | Two fingers: hold a crate with one, tap with the other to shoot or flip a lever. |
 | Maps (trails, GPS) | The trail list (paged, near you or near the map), trail card, hike HUD and stats. |
 
-Sky, Suncoast, Academy and Umbra are ESP-IDF apps: on the S3 they share `home/tinydeck-home/boards/cyd_s3_idf.cpp`,
+Suncoast, Academy and Umbra (and Sky's ESP-IDF half, `cyd/build.sh s3`, no longer the one packed) are ESP-IDF apps: on the S3 they share `home/tinydeck-home/boards/cyd_s3_idf.cpp`,
 which takes the place of `ili9341.cpp` under the same `lcd::` calls (plus `cyds3::touch_*` and `link_*`);
 `cyd/build.sh s3` builds them into `build_s3/`. The link runs at 5 Mbaud on the S3 (Home tells the Cardputer
 half which top screen it has, in NVS `tdk`/`cydkind`).

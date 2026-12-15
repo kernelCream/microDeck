@@ -49,8 +49,44 @@ enum {
     SK_TOUCH = 0x41,     // CYD -> Cardputer: u8 state (1 down, 2 move, 0 up), s16 x, s16 y (CYD pixels)
     SK_PICK = 0x42,      // CYD -> Cardputer: u8 kind, u16 id (what was tapped; kind 0 = nothing)
     SK_FPS = 0x43,       // CYD -> Cardputer: u8 fps, u8 ms
-    SK_ZOOM = 0x44,      // CYD -> Cardputer: u16 x1000, the field of view times this (two fingers pinching)
+    // the CYD-S3's touch UI (the classic CYD's half doesn't send or need these)
+    SK_STATUS = 0x05,    // sk_status_t, twice a second
+    SK_INFO = 0x06,      // sk_info_t: what's picked (or tonight), when it changes
+    SK_LOOK = 0x44,      // CYD -> Cardputer: sk_look_t, the view the finger moved to
+    SK_CMD = 0x45,       // CYD -> Cardputer: u8 cmd (SKC_*), u8 arg, u16 id
+    SK_ZOOM = 0x46,      // CYD -> Cardputer: u16 x1000, the field of view times this (two fingers pinching)
 };
+
+// the time and place, for the top screen's corner
+typedef struct {
+    char time[8], date[20], place[24];
+    uint8_t gps;         // SKG_*
+    uint8_t sats, clock_ok, paused;
+    float rate;          // 1 real time, 0 paused, else that many times
+    float lat, lon;
+    uint8_t gps_place, pad[3];   // the place is the GPS's (not one picked by hand)
+} sk_status_t;
+enum { SKG_NONE, SKG_LOOKING, SKG_NOFIX, SKG_FIX };   // no module heard / heard, no fix / a fix
+
+typedef struct {
+    uint8_t kind, tonight;
+    uint16_t id;
+    char title[40], sub[48], line[3][48];
+} sk_info_t;
+
+typedef struct {
+    float az, alt, fov;
+    uint8_t untrack, pad[3];   // the finger moved the view: stop following what's picked
+} sk_look_t;
+
+enum {
+    SKC_FLAG = 1,        // arg: bit of VF_* to flip
+    SKC_TIME,            // arg: SKT_*
+    SKC_GOTO,            // arg: kind, id: pick it and centre on it (and follow)
+    SKC_UNPICK,
+    SKC_GPS_PLACE,       // use the GPS's place again
+};
+enum { SKT_NOW, SKT_PAUSE, SKT_HOUR_BACK, SKT_HOUR_ON, SKT_DAY_BACK, SKT_DAY_ON, SKT_SLOWER, SKT_FASTER };
 
 #define SK_MAXPAY 400
 

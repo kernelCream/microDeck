@@ -44,7 +44,7 @@ S3 = {'Maps': D + '/apps/tinydeck-maps/cyd/.pio/build/cyd-s3/firmware.bin',
       'Etsy': D + '/apps/tinydeck-etsy/cyd/.pio/build/cyd-s3/firmware.bin',
       'MicroAI': D + '/apps/tinydeck-microai/cyd/.pio/build/cyd-s3/firmware.bin',
       'Keeper': D + '/apps/tinydeck-keeper/cyd/.pio/build/cyd-s3/firmware.bin',
-      'Sky': D + '/apps/tinydeck-sky/cyd/build_s3/sky_cyd.bin',
+      'Sky': D + '/apps/tinydeck-sky/cyd/.pio/build/cyd-s3/firmware.bin',
       'Suncoast': D + '/apps/tinydeck-suncoast/cyd/build_s3/suncoast_cyd.bin',
       'Academy': D + '/apps/tinydeck-academy/cyd/build_s3/academy_cyd.bin',
       'Umbra': D + '/apps/tinydeck-umbra/cyd/build_s3/umbra_cyd.bin'}
