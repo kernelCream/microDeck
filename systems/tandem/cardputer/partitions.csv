@@ -1,0 +1,7 @@
+# Tandem on Core 1 (8 MB): two slots, so that a new version can be written beside the running one. nvs is where
+# TinyDeck Home had it (same place, same size): whatever it knows about this board stays.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x5000
+otadata,  data, ota,     0xe000,   0x2000
+core1a,   app,  ota_0,   0x10000,  0x200000
+core1b,   app,  ota_1,   0x210000, 0x200000

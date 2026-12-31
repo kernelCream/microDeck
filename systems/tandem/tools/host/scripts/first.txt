@@ -1,0 +1,13 @@
+wait 600
+shot desk
+k opt
+wait 200
+shot menu
+type te
+shot menu-find
+k enter
+wait 900
+type ls -la --color /
+k enter
+wait 600
+shot term

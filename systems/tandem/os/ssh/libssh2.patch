@@ -1,0 +1,255 @@
+diff -ru a/mbedtls.c b/mbedtls.c
+--- a/mbedtls.c	2026-12-29 13:11:44.836846542 -0500
++++ b/mbedtls.c	2026-12-29 13:11:44.855259048 -0500
+@@ -485,6 +485,39 @@
+     return ret;
+ }
+ 
++/* Tandem: an RSA key in OpenSSH's own format, what ssh-keygen writes since 2018 */
++static int mbed_rsa_openssh_key(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
++                                const char *blob, size_t blob_len,
++                                const char *passphrase)
++{
++    struct string_buf *buf = NULL;
++    char *name;
++    unsigned char *n, *e, *d, *iqmp, *p, *q;
++    size_t name_len, nlen, elen, dlen, ilen, plen, qlen;
++    int ret = -1;
++
++    if(ssh2_openssh_pem_parse(session, NULL, blob, blob_len, passphrase, &buf))
++        goto done;
++    if(ssh2_get_chars(buf, &name, &name_len) ||
++       name_len != 7 || memcmp(name, "ssh-rsa", 7) ||
++       ssh2_get_bignum_bytes(buf, &n, &nlen) ||
++       ssh2_get_bignum_bytes(buf, &e, &elen) ||
++       ssh2_get_bignum_bytes(buf, &d, &dlen) ||
++       ssh2_get_bignum_bytes(buf, &iqmp, &ilen) ||
++       ssh2_get_bignum_bytes(buf, &p, &plen) ||
++       ssh2_get_bignum_bytes(buf, &q, &qlen))
++        goto done;
++    if(mbedtls_rsa_import_raw(rsa, n, nlen, p, plen, q, qlen, d, dlen,
++                              e, elen) ||
++       mbedtls_rsa_complete(rsa) || mbedtls_rsa_check_privkey(rsa))
++        goto done;
++    ret = 0;
++done:
++    if(buf)
++        ssh2_string_buf_free(session, buf);
++    return ret;
++}
++
+ int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
+                       LIBSSH2_SESSION *session,
+                       const char *filename,
+@@ -535,6 +568,9 @@
+ 
+     if(ret || mbedtls_pk_get_type(&pkey) != MBEDTLS_PK_RSA) {
+         mbedtls_pk_free(&pkey);
++        if(!filename && !mbed_rsa_openssh_key(*rsa, session, blob, blob_len,
++                                              passphrase))
++            return 0;
+         ssh2_rsa_free(*rsa, session);
+         *rsa = NULL;
+         return -1;
+@@ -1318,4 +1354,145 @@
+ }
+ #endif /* LIBSSH2_ECDSA */
+ 
++/*******************************************************************/
++/*
++ * Tandem: ED25519 and X25519, with Monocypher
++ */
++
++#if LIBSSH2_ED25519
++#include "monocypher.h"
++#include "monocypher-ed25519.h"
++
++int ssh2_curve25519_new(LIBSSH2_SESSION *session, uint8_t **out_public_key,
++                        uint8_t **out_private_key)
++{
++    uint8_t *priv = SSH2_ALLOC(session, SSH2_ED25519_KEY_LEN);
++    uint8_t *pub = SSH2_ALLOC(session, SSH2_ED25519_KEY_LEN);
++
++    if(!priv || !pub || ssh2_random(priv, SSH2_ED25519_KEY_LEN)) {
++        if(priv)
++            SSH2_FREE(session, priv);
++        if(pub)
++            SSH2_FREE(session, pub);
++        return -1;
++    }
++    crypto_x25519_public_key(pub, priv);
++    *out_private_key = priv;
++    *out_public_key = pub;
++    return 0;
++}
++
++int ssh2_curve25519_gen_k(ssh2_bn **k,
++                          uint8_t private_key[SSH2_ED25519_KEY_LEN],
++                          uint8_t server_public_key[SSH2_ED25519_KEY_LEN])
++{
++    static const uint8_t zero[SSH2_ED25519_KEY_LEN] = { 0 };
++    uint8_t shared[SSH2_ED25519_KEY_LEN];
++    int ret = -1;
++
++    if(!k || !*k)
++        return -1;
++    crypto_x25519(shared, private_key, server_public_key);
++    /* RFC 8731: nothing secret came of it, the other side's key is bad */
++    if(crypto_verify32(shared, zero) &&
++       !mbedtls_mpi_read_binary(*k, shared, sizeof(shared)))
++        ret = 0;
++    crypto_wipe(shared, sizeof(shared));
++    return ret;
++}
++
++int ssh2_ed25519_new_public(ssh2_ed25519_ctx **ed_ctx,
++                            LIBSSH2_SESSION *session,
++                            const unsigned char *raw_pub_key,
++                            const size_t key_len)
++{
++    ssh2_ed25519_ctx *ctx;
++
++    if(!ed_ctx || key_len != SSH2_ED25519_KEY_LEN)
++        return -1;
++    ctx = SSH2_CALLOC(session, sizeof(*ctx));
++    if(!ctx)
++        return -1;
++    memcpy(ctx->pub, raw_pub_key, key_len);
++    *ed_ctx = ctx;
++    return 0;
++}
++
++int ssh2_ed25519_new_priv(ssh2_ed25519_ctx **ed_ctx, LIBSSH2_SESSION *session,
++                          const char *filename,
++                          const char *blob, size_t blob_len,
++                          const char *passphrase)
++{
++    struct string_buf *buf = NULL;
++    ssh2_ed25519_ctx *ctx = NULL;
++    char *name;
++    unsigned char *pub, *priv;
++    size_t name_len, publen, privlen;
++    uint8_t seed[32];
++    int ret = -1;
++
++    if(ssh2_openssh_pem_parse(session, filename, blob, blob_len, passphrase,
++                              &buf))
++        goto done;
++    if(ssh2_get_chars(buf, &name, &name_len) ||
++       name_len != 11 || memcmp(name, "ssh-ed25519", 11) ||
++       ssh2_get_string(buf, &pub, &publen) || publen != sizeof(ctx->pub) ||
++       ssh2_get_string(buf, &priv, &privlen) || privlen != sizeof(ctx->priv))
++        goto done;
++    ctx = SSH2_CALLOC(session, sizeof(*ctx));
++    if(!ctx)
++        goto done;
++    /* the public key is worked out again: signing with one that doesn't
++       belong would give the secret away */
++    memcpy(seed, priv, sizeof(seed));
++    crypto_ed25519_key_pair(ctx->priv, ctx->pub, seed);
++    if(crypto_verify32(ctx->pub, pub)) {
++        ssh2_ed25519_free(ctx, session);
++        goto done;
++    }
++    ctx->has_priv = 1;
++    *ed_ctx = ctx;
++    ret = 0;
++done:
++    if(buf)
++        ssh2_string_buf_free(session, buf);
++    return ret;
++}
++
++int ssh2_ed25519_sign(ssh2_ed25519_ctx *ed_ctx, LIBSSH2_SESSION *session,
++                      uint8_t **out_sig, size_t *out_sig_len,
++                      const uint8_t *message, size_t message_len)
++{
++    uint8_t *sig;
++
++    if(!ed_ctx || !ed_ctx->has_priv)
++        return -1;
++    sig = SSH2_ALLOC(session, SSH2_ED25519_SIG_LEN);
++    if(!sig)
++        return -1;
++    crypto_ed25519_sign(sig, ed_ctx->priv, message, message_len);
++    *out_sig = sig;
++    *out_sig_len = SSH2_ED25519_SIG_LEN;
++    return 0;
++}
++
++int ssh2_ed25519_verify(ssh2_ed25519_ctx *ed_ctx, LIBSSH2_SESSION *session,
++                        const uint8_t *s, size_t s_len,
++                        const uint8_t *m, size_t m_len)
++{
++    (void)session;
++    if(!ed_ctx || s_len != SSH2_ED25519_SIG_LEN)
++        return -1;
++    return crypto_ed25519_check(s, ed_ctx->pub, m, m_len) ? -1 : 0;
++}
++
++void ssh2_ed25519_free(ssh2_ed25519_ctx *ed_ctx, LIBSSH2_SESSION *session)
++{
++    if(ed_ctx) {
++        crypto_wipe(ed_ctx, sizeof(*ed_ctx));
++        SSH2_FREE(session, ed_ctx);
++    }
++}
++#endif /* LIBSSH2_ED25519 */
++
+ #endif /* LIBSSH2_MBEDTLS */
+diff -ru a/mbedtls.h b/mbedtls.h
+--- a/mbedtls.h	2026-12-29 13:11:44.836885829 -0500
++++ b/mbedtls.h	2026-12-29 17:56:38.836705320 -0500
+@@ -60,6 +60,25 @@
+ #include <mbedtls/cipher.h>
+ #ifdef MBEDTLS_GCM_C
+ # include <mbedtls/gcm.h>
++# ifdef MBEDTLS_GCM_ALT
++/* Espressif's GCM takes every piece it's given for whole blocks; SSH's first
++   piece is 12 bytes. mbedTLS's own does it right, with the chip's AES. */
++#  undef mbedtls_gcm_init
++#  undef mbedtls_gcm_free
++#  undef mbedtls_gcm_setkey
++#  undef mbedtls_gcm_starts
++#  undef mbedtls_gcm_update_ad
++#  undef mbedtls_gcm_update
++#  undef mbedtls_gcm_finish
++#  define mbedtls_gcm_context mbedtls_gcm_context_soft
++#  define mbedtls_gcm_init mbedtls_gcm_init_soft
++#  define mbedtls_gcm_free mbedtls_gcm_free_soft
++#  define mbedtls_gcm_setkey mbedtls_gcm_setkey_soft
++#  define mbedtls_gcm_starts mbedtls_gcm_starts_soft
++#  define mbedtls_gcm_update_ad mbedtls_gcm_update_ad_soft
++#  define mbedtls_gcm_update mbedtls_gcm_update_soft
++#  define mbedtls_gcm_finish mbedtls_gcm_finish_soft
++# endif
+ #endif
+ #ifdef MBEDTLS_ECDH_C
+ # include <mbedtls/ecdh.h>
+@@ -109,7 +128,7 @@
+ #define LIBSSH2_RSA_SHA2 1
+ #define LIBSSH2_DSA 0
+ #define LIBSSH2_ECDSA 1
+-#define LIBSSH2_ED25519 0
++#define LIBSSH2_ED25519 1   /* Tandem: with Monocypher */
+ #define LIBSSH2_MLKEM 0
+ 
+ #include "crypto_config.h"
+@@ -239,4 +258,17 @@
+ 
+ #define SSH2_DH_MAX_MODULUS_BITS 16384
+ 
++/*******************************************************************/
++/*
++ * Tandem: ED25519 and X25519, with Monocypher
++ */
++#if LIBSSH2_ED25519
++struct mbed_ed25519 {
++    unsigned char pub[32];
++    unsigned char priv[64];   /* the seed, then the public key */
++    int has_priv;
++};
++#define ssh2_ed25519_ctx struct mbed_ed25519
++#endif
++
+ #endif /* LIBSSH2_MBEDTLS_H */

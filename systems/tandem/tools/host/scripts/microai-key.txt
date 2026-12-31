@@ -1,0 +1,5 @@
+open microai
+wait 900
+shot microai-k-key
+type AIza-something
+shot microai-l-key

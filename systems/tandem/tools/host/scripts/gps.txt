@@ -1,0 +1,16 @@
+open gps
+wait 3000
+shot gps-sky
+k alt+2
+wait 1500
+shot gps-compass
+k alt+3
+wait 300
+shot gps-trip
+k alt+4
+wait 600
+shot gps-raw
+k alt+1
+k m
+wait 200
+shot gps-menu

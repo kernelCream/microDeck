@@ -1,0 +1,50 @@
+open settings wifi
+wait 1200
+k enter
+type lighthouse
+k enter
+wait 1800
+open microai
+wait 900
+shot microai-1-empty
+type Why is the sky blue?
+shot microai-2-writing
+k enter
+wait 250
+shot microai-3-asked
+wait 1200
+shot microai-4-answer
+k space
+wait 500
+type and is it so on Mars, where the air is thin and there's a lot of red dust in it? busy now
+wait 200
+shot microai-5-long
+k enter
+wait 1500
+shot microai-6-other-model
+k ctrl+n
+type Rename all my .jpeg files
+k enter
+wait 1500
+shot microai-7-code
+k space
+wait 500
+shot microai-7b-code
+k ctrl+n
+type Which board for a small screen?
+k enter
+wait 1500
+shot microai-8-table
+k space
+wait 500
+shot microai-8b-table
+k ctrl+o
+wait 500
+shot microai-9-chats
+k bksp
+k ctrl+n
+wait 300
+k up
+k up
+wait 200
+shot microai-a-carry-on

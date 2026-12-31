@@ -1,0 +1,21 @@
+wait 300
+shot l-0
+open settings look
+wait 700
+shot l-set
+k alt+bksp
+wait 300
+k opt
+wait 600
+shot l-menu
+k bksp
+wait 300
+open help
+wait 400
+open maps
+wait 1800
+hold alt
+k enter
+wait 300
+shot l-switch
+let alt

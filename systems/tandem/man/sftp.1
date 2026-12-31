@@ -1,0 +1,27 @@
+.SH NAME
+sftp \- look round another computer's folders and fetch files
+.SH SYNOPSIS
+\fBsftp\fR [\fB-P\fR \fIport\fR] [\fB-i\fR \fIkey\fR] [\fB-b\fR \fIfile\fR] [\fIname\fR@]\fIhost\fR[:\fIpath\fR]
+.SH DESCRIPTION
+Signs in as \fBssh\fR does and waits for commands. With \fB-b\fR they come from a file.
+.SH COMMANDS
+.TP
+.B ls, cd, pwd
+There. \fBlls\fR, \fBlcd\fR and \fBlpwd\fR do the same here.
+.TP
+.B get [-r] file [to]
+Bring a file here.
+.TP
+.B put [-r] file [to]
+Send a file there.
+.TP
+.B mkdir, rmdir, rm, rename, chmod
+Change things there. \fBrm\fR doesn't ask.
+.TP
+.B !command
+Run something here.
+.TP
+.B exit
+The end.
+.SH SEE ALSO
+scp(1), ssh(1)

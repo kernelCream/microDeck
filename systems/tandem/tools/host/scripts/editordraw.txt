@@ -1,0 +1,70 @@
+# Python that draws, in the Editor and in the Terminal; the course
+open editor
+wait 700
+type from snakebyte import *
+k enter
+type scr.fill(rgb(10, 10, 40))
+k enter
+type for r in range(9):
+k enter
+type scr.circle(120, 67, 60 - r * 6, rgb(255 - r * 25, r * 20, 200))
+k enter
+k bksp
+type scr.text("Hello from SnakeByte", 60, 4)
+k enter
+type scr.text("scr.show()", 75, 60, rgb(255, 255, 255), True)
+k enter
+type """a text
+k enter
+type over lines"""
+k enter
+type scr.show()
+wait 200
+shot dr-1
+k ctrl+r
+wait 500
+k enter
+wait 1500
+shot dr-2
+k enter
+wait 500
+shot dr-3
+open terminal
+wait 900
+type python
+k enter
+wait 600
+type prnt(1)
+k enter
+wait 300
+shot dr-4
+k ctrl+d
+type learn
+k enter
+wait 900
+shot dr-5
+k enter
+wait 600
+shot dr-6
+k enter
+wait 300
+k enter
+wait 300
+k enter
+wait 300
+k enter
+wait 300
+type ?
+k enter
+type print(Hello)
+k enter
+wait 300
+shot dr-7
+type print("Hello, Byte!")
+k enter
+wait 400
+shot dr-8
+type 1
+type 2
+wait 300
+shot dr-9

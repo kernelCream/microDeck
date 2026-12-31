@@ -1,0 +1,7 @@
+# Tandem on Core 2 (16 MB): the system, and the rest is the root file system (it begins where it always has: what's on it
+# stays when the system is updated). nvs is where TinyDeck Home had it (same place, same size): the panel's tuning stays.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+core2a,   app,  ota_0,    0x10000,  0x600000
+rootfs,   data, littlefs, 0x610000, 0x9F0000

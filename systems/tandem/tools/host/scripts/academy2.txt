@@ -1,0 +1,28 @@
+wait 300
+set academy.paper 1
+open academy vector calculus identities
+wait 1500
+k enter
+wait 1800
+k c
+wait 300
+k up
+wait 300
+drag 160 200 160 40 60
+drag 160 200 160 40 60
+wait 1500
+tap 100 200
+wait 900
+k n
+wait 200
+k n
+wait 1500
+drag 160 200 160 40 50
+drag 160 200 160 40 50
+drag 160 200 160 40 50
+drag 160 200 160 40 50
+wait 1800
+shot b-end
+k =
+wait 700
+shot b-large

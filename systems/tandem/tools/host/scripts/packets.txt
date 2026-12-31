@@ -1,0 +1,27 @@
+open packets
+wait 300
+k g
+wait 4000
+shot pk-list
+k g
+k ; ; ; ;
+k enter
+wait 300
+shot pk-one
+k b
+wait 200
+shot pk-bytes
+k bksp
+k alt+2
+wait 200
+shot pk-sum
+k alt+1
+k i
+k .
+k enter
+k g
+wait 3000
+shot pk-air
+k alt+2
+wait 300
+shot pk-airsum

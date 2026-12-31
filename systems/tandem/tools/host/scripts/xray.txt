@@ -1,0 +1,25 @@
+wait 300
+k esc
+lay 0 0 1000
+open xray inside
+wait 500
+shot xr-in0
+wait 2500
+shot xr-in1
+k /
+k /
+wait 900
+shot xr-in2
+hold a
+k g
+wait 100
+k enter
+wait 1500
+shot xr-in3
+let a
+k bksp
+tap 250 150
+wait 800
+k space
+wait 1500
+shot xr-in4

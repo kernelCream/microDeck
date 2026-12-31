@@ -1,0 +1,24 @@
+wait 300
+open academy jupiter
+wait 1500
+k down
+k enter
+wait 1500
+k space
+wait 900
+k space
+wait 1200
+shot c-jupiter
+k \
+wait 400
+shot c-day
+k bksp
+wait 500
+k fn esc
+wait 500
+k alt 1
+wait 400
+shot c-learn
+tap 302 45
+wait 400
+shot c-setup

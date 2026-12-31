@@ -1,0 +1,58 @@
+# The Editor with its terminal
+open editor
+wait 700
+type import time
+k enter
+type for i in range(4):
+k enter
+type print("step", i)
+k enter
+type time.sleep(0.4)
+k enter
+k bksp
+type print("done")
+wait 200
+shot ed-1-text
+k ctrl+r
+wait 500
+shot ed-2-name
+k enter
+wait 1100
+shot ed-3-running
+wait 1800
+shot ed-4-done
+k enter
+type print(stp)
+k ctrl+r
+wait 2600
+shot ed-5-error
+k alt+2
+wait 200
+type ls -l
+k enter
+wait 600
+shot ed-6-keys
+k alt+1
+k enter
+type time.st
+k tab
+wait 300
+shot ed-7-tab
+k tab
+wait 300
+shot ed-8-tab2
+k alt+2
+wait 200
+drag 160 147 160 80 300
+wait 400
+shot ed-9-pulled
+k alt+2
+wait 300
+shot ed-a-away
+set look.dark 0
+k ctrl+r
+wait 2600
+shot ed-b-light
+k opt+left
+wait 700
+shot ed-c-half

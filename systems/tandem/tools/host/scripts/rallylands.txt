@@ -1,0 +1,54 @@
+wait 300
+robot
+set rally.best.1 100
+set rally.best.2 100
+set rally.best.3 100
+set rally.best.4 100
+set rally.best.5 100
+set rally.best.6 100
+set rally.best.7 100
+open rally 3
+wait 700
+k enter
+wait 9000
+shot rl-desert
+k bksp
+wait 300
+k .
+k .
+k enter
+wait 300
+shot rl-list
+k .
+k enter
+wait 700
+k enter
+wait 9000
+shot rl-snow
+k bksp
+wait 300
+k .
+k .
+k enter
+wait 300
+k .
+k enter
+wait 700
+k enter
+wait 9000
+shot rl-tarmac
+k bksp
+wait 300
+k .
+k .
+k enter
+wait 300
+k alt+2
+wait 200
+set look.dark 0
+wait 400
+shot rl-light-set
+k alt+1
+k enter
+wait 1200
+shot rl-light

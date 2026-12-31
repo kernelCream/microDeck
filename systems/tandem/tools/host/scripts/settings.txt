@@ -1,0 +1,30 @@
+open settings
+wait 1200
+shot set-home
+k enter
+wait 1200
+shot set-wifi
+k .
+k ,
+k enter
+wait 300
+shot set-pass
+type lighthouse
+shot set-pass2
+k enter
+wait 2500
+shot set-joined
+k bksp
+wait 100
+k . enter
+wait 300
+shot set-look
+k bksp
+k . enter
+wait 200
+shot set-screens
+k bksp
+wait 100
+k . . . enter
+wait 200
+shot set-time

@@ -1,0 +1,36 @@
+wait 300
+open academy calculus
+wait 1500
+k enter
+wait 900
+shot a-course
+k enter
+wait 1500
+shot a-read
+k space
+wait 900
+shot a-read2
+k c
+wait 400
+shot a-contents
+k alt 2
+wait 400
+shot a-lessons
+k bksp
+wait 200
+k up
+wait 400
+tap 302 45
+wait 500
+shot a-menu
+k bksp
+k n
+wait 1200
+shot a-next
+k bksp
+wait 800
+shot a-back
+k bksp
+k bksp
+wait 500
+shot a-learn2

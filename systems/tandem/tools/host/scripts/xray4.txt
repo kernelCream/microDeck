@@ -1,0 +1,16 @@
+wait 300
+k esc
+open xray fractal
+wait 80
+shot xr-fr0
+wait 1500
+shot xr-fr1
+k enter
+wait 3500
+shot xr-fr2
+k space
+wait 6000
+shot xr-fr3
+k opt+left
+wait 900
+shot xr-fr4

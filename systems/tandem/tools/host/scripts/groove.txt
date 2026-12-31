@@ -1,0 +1,29 @@
+open groove
+wait 1500
+shot gv-home
+k . . enter
+wait 500
+k space
+wait 1800
+shot gv-beat
+k alt+2
+wait 500
+shot gv-notes
+k alt+3
+wait 500
+press 60 160
+wait 400
+shot gv-fx
+k alt+4
+wait 400
+shot gv-mix
+k ctrl+s
+wait 300
+shot gv-save
+k enter
+wait 600
+k fn+esc
+wait 400
+k ; ; enter
+wait 400
+shot gv-map

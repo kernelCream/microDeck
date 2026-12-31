@@ -1,0 +1,52 @@
+.SH NAME
+ssh \- a shell on another computer
+.SH SYNOPSIS
+\fBssh\fR [\fB-p\fR \fIport\fR] [\fB-i\fR \fIkey\fR] [\fB-L\fR \fIport:host:port\fR] [\fB-tTNnqv\fR] [\fB-o\fR \fIoption\fR] [\fIname\fR@]\fIhost\fR [\fIcommand\fR]
+.SH DESCRIPTION
+Signs in on a Linux, Mac or Windows computer and gives you its command line in this window. With a command it runs just that, and its output and exit status come back here.
+.PP
+The other computer needs an SSH server switched on:
+.PP
+\fBLinux\fR (Ubuntu, Debian): sudo apt install openssh-server
+.PP
+\fBWindows\fR: Settings, System, Optional features, add OpenSSH Server. Then start the service "OpenSSH SSH Server".
+.PP
+\fIhost\fR is its address (192.168.1.20) or, on your own network, its name with .local (laptop.local). \fIname\fR is your account's name there.
+.PP
+The first time, ssh shows the other computer's fingerprint and asks. It remembers the answer, and warns if that computer ever has another key.
+.SH LEAVING
+\fBexit\fR ends it, and so does \fB~.\fR at the start of a line when the other side no longer answers.
+.SH OPTIONS
+.TP
+.B -p port
+When the server isn't on port 22.
+.TP
+.B -i file
+Sign in with this key. Without it \fB~/.ssh/id_ed25519\fR, \fBid_ecdsa\fR and \fBid_rsa\fR are tried, then the password is asked for.
+.TP
+.B -L port:host:hostport
+Whoever connects to \fIport\fR here comes out at \fIhost:hostport\fR, as seen from the other computer. With \fB-N\fR it does only that.
+.TP
+.B -t, -T
+A terminal there for a command, or none for a shell.
+.TP
+.B -c cipher
+Use this cipher, such as aes128-ctr.
+.TP
+.B -v
+Tell what happens on the way.
+.SH FILES
+\fB~/.ssh/config\fR gives machines short names:
+ Host pc
+   HostName 192.168.1.20
+   User ada
+.PP
+\fB~/.ssh/known_hosts\fR has the computers known so far.
+.SH NOT HERE
+-J, -R, -D, agents, windows of graphical programs (-X), and the old kinds of key and cipher that are no longer safe (ssh-dss, SHA-1, 3DES).
+.SH EXAMPLES
+ ssh ada@laptop.local
+ ssh ada@192.168.1.20 uptime
+ ssh -N -L 8080:localhost:80 ada@laptop.local
+.SH SEE ALSO
+scp(1), sftp(1), ssh-keygen(1), ssh-copy-id(1)

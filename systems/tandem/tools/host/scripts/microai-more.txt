@@ -1,0 +1,47 @@
+open microai
+wait 900
+type No network yet
+k enter
+wait 400
+shot microai-b-offline
+open settings wifi
+wait 1200
+k enter
+type lighthouse
+k enter
+wait 1800
+k alt+enter
+wait 700
+tap 180 142
+wait 900
+shot microai-c-again
+press 260 78
+wait 700
+shot microai-d-menu
+k bksp
+k ctrl+n
+type allbusy today
+k enter
+wait 1200
+shot microai-e-busy
+k ctrl+n
+type pause for thought
+k enter
+wait 1800
+shot microai-f-thinking
+k enter
+wait 400
+shot microai-g-stopped
+tap 302 41
+wait 500
+shot microai-h-setup
+drag 160 180 160 40 200
+wait 700
+shot microai-i-setup
+set look.dark 0
+k bksp
+k ctrl+n
+type Which board for a small screen?
+k enter
+wait 1500
+shot microai-j-light

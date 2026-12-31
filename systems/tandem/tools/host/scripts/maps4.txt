@@ -1,0 +1,20 @@
+wait 300
+open maps
+wait 2500
+type oakland
+wait 900
+k enter
+wait 1500
+k opt+bksp
+wait 700
+open maps
+wait 2000
+shot p-again
+tap 160 48
+wait 600
+shot p-lately
+k bksp
+wait 300
+tap 298 48
+wait 500
+shot p-menu

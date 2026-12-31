@@ -1,0 +1,18 @@
+open help
+wait 300
+shot help-keys
+tap 240 68
+wait 200
+shot help-opt
+k alt+2
+k enter
+wait 200
+shot help-text
+hold opt
+wait 500
+shot hold-opt
+let opt
+hold fn
+wait 500
+shot hold-fn
+let fn

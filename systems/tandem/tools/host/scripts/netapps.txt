@@ -1,0 +1,24 @@
+open settings wifi
+wait 1500
+k enter
+type lighthouse
+k enter
+wait 2000
+k opt+q
+open scan
+wait 2500
+shot scan-run
+wait 2500
+shot scan-list
+k .
+k .
+k enter
+wait 6000
+shot scan-dev
+k bksp
+k alt+2
+wait 1500
+shot scan-air
+k alt+3
+wait 200
+shot scan-tools

@@ -1,0 +1,21 @@
+wait 300
+k esc
+open xray memory
+wait 1200
+shot xr-me0
+k enter
+wait 2500
+shot xr-me1
+k enter
+wait 2500
+shot xr-me2
+k space
+k c
+wait 1000
+shot xr-me3
+open xray air
+wait 9000
+shot xr-ai0
+k /
+wait 3000
+shot xr-ai1

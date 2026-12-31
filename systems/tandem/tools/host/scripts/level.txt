@@ -1,0 +1,58 @@
+wait 300
+k opt
+wait 300
+shot lv-menu
+k esc
+lay -60 30 995
+open level
+wait 900
+shot lv-flat
+lay -350 -210 900
+wait 900
+shot lv-steep
+lay 2 -2 1000
+wait 900
+shot lv-level
+lay 20 -45 998
+wait 900
+k enter
+wait 200
+shot lv-zero
+lay 90 -45 990
+wait 700
+k space
+lay 0 0 1000
+wait 500
+shot lv-held
+k space
+k enter
+lay -90 -990 60
+wait 900
+shot lv-edge
+lay 1 -1000 40
+wait 900
+shot lv-edge0
+lay -995 60 50
+wait 900
+shot lv-side
+lay -60 30 995
+wait 600
+k opt+left
+wait 600
+shot lv-half
+k opt+up
+k opt+up
+wait 600
+shot lv-top2
+set look.dark 0
+wait 2500
+k opt+down
+k opt+down
+wait 700
+shot lv-light
+lay 0 -1000 0
+wait 900
+shot lv-lightedge
+cut
+wait 5000
+shot lv-gone

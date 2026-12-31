@@ -1,0 +1,19 @@
+wait 500
+tap 36 206
+wait 1200
+type sleep 60
+k enter
+wait 300
+type while it runs
+k ctrl+c
+wait 400
+type cat
+k enter
+wait 200
+type back and forth
+k enter ctrl+d
+wait 300
+type uname -a; cal
+k enter
+wait 600
+shot t-term

@@ -1,0 +1,27 @@
+wait 300
+open maps
+wait 2500
+shot m-open
+k = =
+wait 1200
+shot m-in
+drag 200 140 90 90 200
+wait 60
+shot m-fling
+wait 900
+shot m-after
+pinch 160 120 180 60 400
+wait 900
+shot m-pinched
+type piedmont
+wait 900
+shot m-search
+k enter
+wait 2500
+shot m-found
+k \
+wait 900
+shot m-day
+k space
+wait 1500
+shot m-me

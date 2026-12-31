@@ -1,0 +1,57 @@
+set display.saver 2
+wait 900
+shot v-home
+wait 1800
+shot v-saver
+k j
+wait 300
+shot v-woke
+open terminal
+wait 400
+type notify-send Lunch 'At the corner table, 1 PM'
+k enter
+wait 200
+type notify-send 'Card is nearly full' '120 MB left'
+k enter
+wait 2600
+shot v-saver2
+k j
+set display.saver 0
+wait 200
+k alt+bksp
+wait 500
+shot v-closed
+open settings screens
+wait 600
+k / /
+drag 160 200 160 100 150
+wait 300
+shot v-screens
+set look.wallpaper 1
+open level
+wait 400
+k alt+bksp
+wait 300
+k esc
+wait 500
+shot w-1
+set look.wallpaper 2
+k ,
+wait 500
+shot w-2
+set look.wallpaper 3
+k ,
+wait 500
+shot w-3
+set look.wallpaper 4
+k ,
+wait 500
+shot w-4
+set look.wallpaper 5
+k ,
+wait 500
+shot w-5
+set look.wallpaper 6
+k ,
+wait 500
+shot w-6

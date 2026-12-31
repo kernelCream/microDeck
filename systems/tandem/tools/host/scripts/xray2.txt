@@ -1,0 +1,25 @@
+wait 300
+k esc
+lay 0 0 1000
+open xray link
+wait 2500
+shot xr-ln0
+k space
+wait 2500
+shot xr-ln1
+k space
+wait 300
+k enter
+wait 1250
+shot xr-ln3
+wait 1500
+k opt+b
+wait 400
+shot xr-hint
+open xray threads
+wait 2500
+shot xr-th0
+k opt+left
+k opt+up
+wait 900
+shot xr-th2

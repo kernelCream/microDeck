@@ -1,0 +1,43 @@
+wait 300
+open maps
+wait 2500
+k [
+wait 900
+k enter
+wait 2500
+shot n-trail
+k enter
+wait 500
+shot n-about
+k enter
+wait 1500
+shot n-hike
+k enter
+wait 500
+shot n-hikepage
+k bksp
+wait 300
+tap 160 50
+wait 400
+k down down enter
+wait 400
+shot n-ask
+k right enter
+wait 400
+shot n-asked
+k enter
+wait 500
+shot n-over
+press 90 150
+wait 300
+shot n-dropped
+tap 298 44
+wait 400
+shot n-menu
+k bksp
+wait 200
+k space
+wait 1500
+tap 160 44
+wait 500
+shot n-lately

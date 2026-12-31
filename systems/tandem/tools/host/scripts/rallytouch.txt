@@ -1,0 +1,19 @@
+wait 300
+robot
+open rally
+wait 400
+k enter
+wait 400
+k enter
+wait 4500
+shot rt-drive
+press 300 200
+shot rt-press
+tap 296 46
+wait 500
+shot rt-paused
+wait 400
+shot rt-paused2
+k bksp
+wait 700
+shot rt-on

@@ -1,0 +1,26 @@
+open files /mnt/sd
+wait 400
+shot files
+press 100 100
+wait 200
+shot files-menu
+k bksp
+k h
+wait 200
+k n
+wait 200
+type plans
+shot files-new
+k enter
+wait 300
+open editor /mnt/sd/hello.sh
+wait 400
+k fn+down fn+down fn+down
+type echo "one more line"
+k enter
+k ctrl+space
+k fn+up fn+up
+shot editor
+k opt+w
+wait 300
+shot switcher

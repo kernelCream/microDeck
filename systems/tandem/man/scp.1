@@ -1,0 +1,28 @@
+.SH NAME
+scp \- copy files to and from another computer
+.SH SYNOPSIS
+\fBscp\fR [\fB-pqr\fR] [\fB-P\fR \fIport\fR] [\fB-i\fR \fIkey\fR] \fIsource\fR ... \fItarget\fR
+.SH DESCRIPTION
+Like \fBcp\fR, with one side on another computer: that side is written [\fIname\fR@]\fIhost\fR:\fIpath\fR. A path that doesn't begin with / starts in your home folder there. It signs in as \fBssh\fR does.
+.PP
+Between two other computers it can't copy: bring the file here first.
+.SH OPTIONS
+.TP
+.B -r
+Whole folders.
+.TP
+.B -p
+Keep the time of the last change.
+.TP
+.B -P port
+The server's port (a capital P, unlike ssh).
+.TP
+.B -q
+Don't show how far it is.
+.SH EXAMPLES
+ scp notes.txt ada@laptop.local:
+ scp 'ada@laptop.local:Pictures/*.jpg' /mnt/sd
+ scp -r ada@laptop.local:project .
+ scp ada@pc:C:/Users/ada/a.txt .
+.SH SEE ALSO
+ssh(1), sftp(1)

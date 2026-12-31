@@ -1,0 +1,41 @@
+# Python in the Terminal
+open terminal
+wait 900
+type cat > scan.py << E
+k enter
+type import json, dataclasses
+k enter
+type for i in range(3):
+k enter
+type     print(f"\x1b[3{i+2}mhost {i}\x1b[0m", 2**(i*40))
+k enter
+type E
+k enter
+wait 300
+type clear; python scan.py
+k enter
+wait 900
+type python
+k enter
+wait 900
+type [n*n for n in range(8)]
+k enter
+type 1/0
+k enter
+type import deck; deck.battery()
+k enter
+wait 600
+shot python1
+k ctrl+d
+open help
+wait 400
+k alt+2
+wait 200
+k down
+k down
+k down
+k down
+k down
+k enter
+wait 300
+shot python2

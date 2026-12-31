@@ -1,0 +1,27 @@
+.SH NAME
+ssh-keygen \- make a key to sign in with
+.SH SYNOPSIS
+\fBssh-keygen\fR [\fB-f\fR \fIfile\fR] [\fB-N\fR \fIpassphrase\fR] [\fB-C\fR \fIcomment\fR]
+.PP
+\fBssh-keygen\fR \fB-l\fR|\fB-y\fR [\fB-f\fR \fIfile\fR]
+.PP
+\fBssh-keygen\fR \fB-F\fR|\fB-R\fR \fIhost\fR
+.SH DESCRIPTION
+Makes a pair of ed25519 keys in \fB~/.ssh\fR. The private half, \fBid_ed25519\fR, stays here. The public one, \fBid_ed25519.pub\fR, goes to the computers you sign in to: \fBssh-copy-id\fR takes it there.
+.PP
+A passphrase locks the private half, for when someone else gets hold of this deck.
+.SH OPTIONS
+.TP
+.B -l
+Show the key's fingerprint.
+.TP
+.B -y
+Show the public half.
+.TP
+.B -F host
+Look for a computer among the known ones.
+.TP
+.B -R host
+Forget it, after it was set up again and has a new key.
+.SH SEE ALSO
+ssh(1), ssh-copy-id(1)

@@ -1,0 +1,30 @@
+# The Editor's terminal on Core 1's screen (Opt B)
+open editor
+wait 700
+type for i in range(5):
+k enter
+type print("line", i, "of five")
+k enter
+k bksp
+type print(1 / 0)
+shot el-1
+k ctrl+r
+wait 300
+k enter
+wait 1800
+shot el-2
+k opt+b
+wait 500
+shot el-3
+k alt+2
+type ls -la /
+k enter
+wait 700
+shot el-4
+hold opt
+wait 500
+shot el-5
+let opt
+k opt+b
+wait 400
+shot el-6

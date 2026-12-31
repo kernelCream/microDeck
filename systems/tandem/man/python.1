@@ -1,0 +1,39 @@
+.SH NAME
+python \- run a Python script, or lines as they're typed
+.SH SYNOPSIS
+\fBpython\fR [\fIfile\fR|\fB-c\fR \fIcommand\fR|\fB-m\fR \fImodule\fR|\fB-\fR] [\fIargument\fR ...]
+.SH DESCRIPTION
+Runs a script written for Python 3. Without a file it shows a prompt: type a line, Enter runs it, \fBTab\fR completes a name, up and down go back to earlier lines. \fBCtrl C\fR stops what's running, \fBCtrl D\fR or \fBexit()\fR leaves.
+.PP
+It is MicroPython with a library made for Tandem, so ordinary scripts run as they are: files, subprocess, sockets, TLS, requests, urllib, json, re, argparse, dataclasses, enum, datetime, csv, asyncio, threading and more. \fBhelp("modules")\fR at the prompt lists them all.
+.PP
+A script that begins with \fB#!/usr/bin/env python3\fR and is made executable (\fBchmod +x\fR) runs by its own name. \fBpython3\fR and \fBmicropython\fR are the same command.
+.SH MODULES
+\fBimport\fR looks beside the script, then in \fB~/python\fR. Modules in plain Python can be copied there. There is no pip, and packages with parts in C (numpy, pandas) can't run.
+.PP
+\fBimport deck\fR is this deck: \fBdeck.beep()\fR, \fBplay("C5 E5 G5")\fR, \fBbattery()\fR, \fBtilt()\fR, \fBwifi()\fR, \fBping(host)\fR, \fBnotify(title, text)\fR, \fBopen(app)\fR. \fBdeck.key()\fR waits for a key, and \fBdeck.picture()\fR shows what was drawn in a \fBframebuf\fR over the terminal.
+.PP
+\fBfrom snakebyte import *\fR has SnakeByte's toolbox: \fBscr\fR to draw with, \fBrgb()\fR, \fBbeep()\fR, \fBls()\fR, \fBcat()\fR, \fBscan()\fR and the rest.
+.SH WHAT DIFFERS
+A script can use up to 3 MB of memory, less when apps are open.
+.PP
+\fBthreading\fR and \fBconcurrent.futures\fR run one thread after another, not side by side; \fBasyncio\fR does take turns.
+.PP
+\fBmatch\fR statements, metaclasses of your own and \fB\eN{...}\fR in strings aren't there. Annotations are read and not kept.
+.SH OPTIONS
+.TP
+.B -c command
+Run the text given.
+.TP
+.B -m module
+Run a module as a script.
+.TP
+.B -V
+Show the version.
+.SH EXAMPLES
+ python hello.py
+ python -c 'print(2**100)'
+ curl -s wttr.in/?format=j1 | python -m json.tool
+ python -c 'import deck; deck.play("C5 E5 G5 C6")'
+.SH SEE ALSO
+bash(1), learn(1)

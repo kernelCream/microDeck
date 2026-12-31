@@ -1,0 +1,24 @@
+open settings wifi
+wait 1200
+k enter
+type lighthouse
+k enter
+wait 1800
+open microai
+wait 900
+type Compare LoRa and BLE in a small table, then one tip
+k enter
+wait 2500
+shot microai-r1
+wait 25000
+shot microai-r2
+k space
+wait 600
+shot microai-r3
+type Show me a 5 line Python loop that blinks an LED
+k enter
+wait 30000
+shot microai-r4
+k space
+wait 600
+shot microai-r5

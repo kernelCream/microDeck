@@ -404,6 +404,7 @@ CYD's touch calibration.
 | `home/tinydeck-home` | **microDeck Home**. `cardputer/` (Core 1, ESP-IDF), `cyd/` (Core 2, PlatformIO), `shared/` (link protocol, views, fonts, icons both use), `tools/` (`compose.py`, `flash.sh`, `sdapps.py`, `push.py`, PC screen previews in `tools/host`). |
 | `apps/` | SD apps, each with `cardputer/`, `cyd/`, `shared/` (protocol + code both chips use), `tools/` (PC tests, data makers) and often a README. |
 | `systems/dark116` | A Unix-like OS: bash-compatible shell, ~200 commands, the CYD as its 80x30 terminal. Runs as an SD app. |
+| `systems/tandem` | **Tandem**: a Linux-like desktop of its own, in Home's place: windows, a bash shell, files, users, processes, one Wi-Fi for everything, nmap and packet capture, Python, ssh and scp, Maps, Academy, MicroAI, GPS, Groove, Rally, X-Ray. Core 2 is the computer, Core 1 its keyboard, card, sound and second screen. **To install it: [INSTALL.md](systems/tandem/INSTALL.md)**, which a Claude can follow. |
 | `systems/gbduo2` | Game Boy / Color in lockstep on both chips (see its README). `systems/gbduo` is the first version (the game on the Cardputer, streamed to the CYD). |
 | `rallyC5` | Test (paused): TinyDeck Rally alone on the NM-CYD-C5 (ESP32-C5, capacitive touch), with the board's pin map and C5 performance notes, for swapping the CYD for the C5. See its README. |
 | `systems/cyd-mirror` | CYD firmware that acts as a second screen over the link (SnakeByte's CYD half). |

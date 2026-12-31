@@ -1,0 +1,25 @@
+wait 300
+k opt
+wait 500
+shot xr-menu
+k esc
+set look.dark 0
+open xray inside
+wait 2500
+shot xr-light
+k opt+left
+wait 1500
+shot xr-in5
+k alt+4
+wait 900
+shot xr-me4
+k alt+5
+wait 3000
+shot xr-ai4
+k alt+2
+wait 1500
+shot xr-ln4
+k alt+5
+cut
+wait 5000
+shot xr-gone

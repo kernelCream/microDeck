@@ -1,0 +1,28 @@
+wait 300
+open academy chess introduction
+wait 1800
+shot d-words
+k enter
+wait 1200
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 60
+drag 160 200 160 40 50
+wait 2500
+shot d-end
+k enter
+wait 1500
+shot d-next

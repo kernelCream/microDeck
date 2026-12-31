@@ -1,0 +1,12 @@
+.SH NAME
+ssh-copy-id \- sign in without a password from now on
+.SH SYNOPSIS
+\fBssh-copy-id\fR [\fB-i\fR \fIkey\fR] [\fB-p\fR \fIport\fR] [\fIname\fR@]\fIhost\fR
+.SH DESCRIPTION
+Signs in with your password once and adds your public key to the ones that computer lets in. If you have no key yet it makes one, without a passphrase: whoever holds this deck can then sign in there too. Run \fBssh-keygen\fR first to choose a passphrase.
+.PP
+On Linux and Mac the key goes into \fB~/.ssh/authorized_keys\fR. On Windows it goes into the same file in your user folder, or, for an administrator, into \fBC:\eProgramData\essh\eadministrators_authorized_keys\fR.
+.PP
+To take it back, delete its line from that file.
+.SH SEE ALSO
+ssh(1), ssh-keygen(1)

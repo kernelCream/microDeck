@@ -1,0 +1,20 @@
+wait 300
+open maps
+wait 2500
+k - -
+wait 1500
+shot o-z1
+k - - -
+wait 1500
+shot o-z2
+type decatur
+wait 900
+k enter
+wait 2500
+shot o-decatur
+k = =
+wait 1500
+shot o-close
+k \
+wait 900
+shot o-closeday
