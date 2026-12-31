@@ -17,6 +17,7 @@ This gets the same system, with the same apps, onto another microDeck. If you us
 ## 1. Set the computer up
 
 ```sh
+sudo apt install git curl unzip python3-venv      # Debian, Ubuntu; elsewhere the same things by their names there
 git clone https://github.com/kernelCream/microDeck.git
 cd microDeck
 python3 -m venv esp32/tools/venv
